@@ -10,6 +10,10 @@ import sqlite3
 from flask import Flask, g, jsonify, request
 
 from werkzeug.security import generate_password_hash, check_password_hash
+import os
+from dotenv import load_dotenv
+import jwt
+from datetime import datetime, timedelta, timezone
 
 def hash_password(plain_password: str) -> str:
     return generate_password_hash(plain_password)
@@ -19,7 +23,9 @@ def verify_password(stored_hash: str, candidate_password: str) -> bool:
 
 DATABASE = "recipes.db"
 
+load_dotenv()
 app = Flask(__name__)
+app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
 
 
 def get_db():
@@ -179,24 +185,56 @@ def login():
     ).fetchone()
 
     
-    if user is None or not check_password_hash(user["password_hash"],password):
+    if user is None or not check_password_hash(user["password_hash"], password):
         return jsonify({"error": "Invalid username or password"}), 401
 
+    payload = {
+        "sub": str(user["id"]),
+        "username": user["username"],
+        "exp": datetime.now(timezone.utc) + timedelta(hours=1),
+    }
+
+    token = jwt.encode(
+        payload,
+        app.config["JWT_SECRET"],
+        algorithm="HS256",
+    )
     return jsonify(
         {
             "id": user["id"],
             "username": user["username"],
+            "token": token,
         }
     ), 200
 
+def create_test_user():
+    db = get_db()
+    username = "testlogin"
+    email = "testlogin@example.com"
+    password = "StrongPass1!"
+    password_hash = hash_password(password)
+
+    # check if user already exists
+    existing = db.execute(
+        "SELECT id FROM users WHERE email = ?",
+        (email,),
+    ).fetchone()
+
+    if existing:
+        print("Test user already exists with email:", email)
+        return
+
+    db.execute(
+        "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
+        (username, email, password_hash),
+    )
+    db.commit()
+    print("Created user:", username, "with password:", password)
+
+
 
 if __name__ == "__main__":
-    fake_plain_password = "fake-register-password"
-    stored_hash = hash_password(fake_plain_password)
-    print("Stored password_hash for DB:", stored_hash)
+    with app.app_context():
+        create_test_user()
+    app.run(debug=True)
 
-    print("login with correct password:", verify_password(stored_hash, "fake-register-password"))
-    print("login with wrong password:", verify_password(stored_hash, "not-the-right-password"))
-    app.run(debug=True)
-if __name__ == "__main__":
-    app.run(debug=True)
