@@ -14,6 +14,7 @@ import os
 from dotenv import load_dotenv
 import jwt
 from datetime import datetime, timedelta, timezone
+from jwt import InvalidTokenError
 
 def hash_password(plain_password: str) -> str:
     return generate_password_hash(plain_password)
@@ -76,6 +77,24 @@ def get_recipe(recipe_id):
 
 @app.post("/recipes")
 def create_recipe():
+    auth_header = request.headers.get("Authorization", "")
+    parts = auth_header.split()
+
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return jsonify({"error": "missing or invalid Authorization header"}), 401
+
+    token = parts[1]
+
+    try:
+        claims = jwt.decode(
+            token,
+            app.config["JWT_SECRET"],
+            algorithms=["HS256"],
+        )
+    except InvalidTokenError:
+        return jsonify({"error": "invalid token"}), 401
+
+    print("Authenticated user:", claims.get("sub"), claims.get("username"))
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
@@ -102,6 +121,21 @@ def create_recipe():
 
 @app.patch("/recipes/<int:recipe_id>")
 def update_recipe(recipe_id):
+    auth_header = request.headers.get("Authorization", "")
+    parts = auth_header.split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return jsonify({"error": "missing or invalid Authorization header"}), 401
+    token = parts[1]
+    try:
+        claims = jwt.decode(
+            token,
+            app.config["JWT_SECRET"],
+            algorithms=["HS256"],
+        )
+    except InvalidTokenError:
+        return jsonify({"error": "invalid token"}), 401
+    print("Authenticated user:", claims.get("sub"), claims.get("username"))
+
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
@@ -134,6 +168,24 @@ def update_recipe(recipe_id):
 
 @app.delete("/recipes/<int:recipe_id>")
 def delete_recipe(recipe_id):
+    auth_header = request.headers.get("Authorization", "")
+    parts = auth_header.split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return jsonify({"error": "missing or invalid Authorization header"}), 401
+
+    token = parts[1]
+
+    try:
+        claims = jwt.decode(
+            token,
+            app.config["JWT_SECRET"],
+            algorithms=["HS256"],
+        )
+    except InvalidTokenError:
+        return jsonify({"error": "invalid token"}), 401
+    print("Authenticated user:", claims.get("sub"), claims.get("username"))
+    
+    
     db = get_db()
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
