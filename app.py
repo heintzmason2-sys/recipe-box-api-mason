@@ -14,7 +14,7 @@ import os
 from dotenv import load_dotenv
 import jwt
 from datetime import datetime, timedelta, timezone
-from jwt import InvalidTokenError
+from jwt import InvalidTokenError, ExpiredSignatureError
 
 def hash_password(plain_password: str) -> str:
     return generate_password_hash(plain_password)
@@ -91,28 +91,35 @@ def create_recipe():
             app.config["JWT_SECRET"],
             algorithms=["HS256"],
         )
+    except ExpiredSignatureError:
+        return jsonify({"error": "token has expired"}), 401
     except InvalidTokenError:
         return jsonify({"error": "invalid token"}), 401
 
     print("Authenticated user:", claims.get("sub"), claims.get("username"))
+    user_id = claims["sub"]
+
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
+
     db = get_db()
     try:
         cur = db.execute(
-            "INSERT INTO recipes (title, ingredients, instructions, is_public)"
-            " VALUES (?, ?, ?, ?)",
+            "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id) "
+            "VALUES (?, ?, ?, ?, ?)",
             (
                 data["title"],
                 data["ingredients"],
                 data.get("instructions", ""),
                 1 if data.get("is_public", True) else 0,
+                user_id,
             ),
         )
         db.commit()
     except sqlite3.IntegrityError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
+
     row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
@@ -132,9 +139,25 @@ def update_recipe(recipe_id):
             app.config["JWT_SECRET"],
             algorithms=["HS256"],
         )
+    except ExpiredSignatureError:
+        return jsonify({"error": "token has expired"}), 401
+    
     except InvalidTokenError:
         return jsonify({"error": "invalid token"}), 401
     print("Authenticated user:", claims.get("sub"), claims.get("username"))
+
+    user_id = int(claims["sub"])
+
+    db = get_db()
+
+    recipe = db.execute(
+        "SELECT * FROM recipes WHERE id =?", (recipe_id,)
+    ).fetchone()
+
+    if recipe is None:
+        return jsonify({"error": "recipe not found"}), 404
+    if recipe["owner_id"] != user_id:
+        return jsonify({"error": "forbidden"}), 403
 
     data = request.get_json(silent=True)
     if not data:
@@ -150,7 +173,7 @@ def update_recipe(recipe_id):
     if not fields:
         return jsonify({"error": "nothing to update"}), 400
     values.append(recipe_id)
-    db = get_db()
+
     try:
         cur = db.execute(
             f"UPDATE recipes SET {', '.join(fields)} WHERE id = ?", values
@@ -181,12 +204,26 @@ def delete_recipe(recipe_id):
             app.config["JWT_SECRET"],
             algorithms=["HS256"],
         )
+    except ExpiredSignatureError:
+        return jsonify({"error": "token expired"}), 401
     except InvalidTokenError:
         return jsonify({"error": "invalid token"}), 401
     print("Authenticated user:", claims.get("sub"), claims.get("username"))
-    
-    
+
+    user_id = int(claims["sub"])
     db = get_db()
+
+    recipe = db.execute(
+        "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
+    ).fetchone()
+
+    if recipe is None:
+        return jsonify({"error": "recipe not found"}), 404
+
+    if recipe["owner_id"] != user_id:
+        return jsonify({"error": "forbidden"}), 403    
+    
+
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
     if cur.rowcount == 0:
