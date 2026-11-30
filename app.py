@@ -8,13 +8,41 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 import sqlite3
 
 from flask import Flask, g, jsonify, request
-
+from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
 from dotenv import load_dotenv
 import jwt
 from datetime import datetime, timedelta, timezone
 from jwt import InvalidTokenError, ExpiredSignatureError
+
+def token_required(f):
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+        parts = auth_header.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            return jsonify({"error": "missing or invalid Authorization header"}), 401
+
+        token = parts[1]
+        try:
+            claims = jwt.decode(
+                token,
+                app.config["JWT_SECRET"],
+                algorithms=["HS256"],
+            )
+        except ExpiredSignatureError:
+            return jsonify({"error": "token has expired"}), 401
+        except InvalidTokenError:
+            return jsonify({"error": "Invalid token"}), 401
+
+        g.current_user_id = int(claims["sub"])
+        g.current_role = claims.get("role", "user")
+
+        print("Authenticated user:", claims.get("sub"), claims.get("username"))
+
+        return f(*args, **kwargs)
+    return wrapper
 
 def hash_password(plain_password: str) -> str:
     return generate_password_hash(plain_password)
@@ -127,26 +155,11 @@ def create_recipe():
 
 
 @app.patch("/recipes/<int:recipe_id>")
+@token_required
 def update_recipe(recipe_id):
-    auth_header = request.headers.get("Authorization", "")
-    parts = auth_header.split()
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return jsonify({"error": "missing or invalid Authorization header"}), 401
-    token = parts[1]
-    try:
-        claims = jwt.decode(
-            token,
-            app.config["JWT_SECRET"],
-            algorithms=["HS256"],
-        )
-    except ExpiredSignatureError:
-        return jsonify({"error": "token has expired"}), 401
-    
-    except InvalidTokenError:
-        return jsonify({"error": "invalid token"}), 401
-    print("Authenticated user:", claims.get("sub"), claims.get("username"))
-
-    user_id = int(claims["sub"])
+    # ✅ use identity from the decorator
+    user_id = g.current_user_id
+    role = g.current_role
 
     db = get_db()
 
@@ -156,7 +169,8 @@ def update_recipe(recipe_id):
 
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
-    if recipe["owner_id"] != user_id:
+    
+    if recipe["owner_id"] != user_id and role != "admin":
         return jsonify({"error": "forbidden"}), 403
 
     data = request.get_json(silent=True)
@@ -190,27 +204,12 @@ def update_recipe(recipe_id):
 
 
 @app.delete("/recipes/<int:recipe_id>")
+@token_required
 def delete_recipe(recipe_id):
-    auth_header = request.headers.get("Authorization", "")
-    parts = auth_header.split()
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return jsonify({"error": "missing or invalid Authorization header"}), 401
+    # ✅ use identity from the decorator
+    user_id = g.current_user_id
+    role = g.current_role
 
-    token = parts[1]
-
-    try:
-        claims = jwt.decode(
-            token,
-            app.config["JWT_SECRET"],
-            algorithms=["HS256"],
-        )
-    except ExpiredSignatureError:
-        return jsonify({"error": "token expired"}), 401
-    except InvalidTokenError:
-        return jsonify({"error": "invalid token"}), 401
-    print("Authenticated user:", claims.get("sub"), claims.get("username"))
-
-    user_id = int(claims["sub"])
     db = get_db()
 
     recipe = db.execute(
@@ -220,9 +219,8 @@ def delete_recipe(recipe_id):
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if recipe["owner_id"] != user_id:
-        return jsonify({"error": "forbidden"}), 403    
-    
+    if recipe["owner_id"] != user_id and role != "admin":
+        return jsonify({"error": "forbidden"}), 403
 
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
@@ -269,8 +267,7 @@ def login():
     db = get_db()
 
     user = db.execute(
-        "SELECT id, username, password_hash FROM users WHERE username = ?",
-        (username,),
+        "SELECT id, username, password_hash, role FROM users WHERE username = ?", (username,),
     ).fetchone()
 
     
@@ -280,6 +277,7 @@ def login():
     payload = {
         "sub": str(user["id"]),
         "username": user["username"],
+        "role": user["role"],
         "exp": datetime.now(timezone.utc) + timedelta(hours=1),
     }
 
