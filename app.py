@@ -15,14 +15,65 @@ from dotenv import load_dotenv
 import jwt
 from datetime import datetime, timedelta, timezone
 from jwt import InvalidTokenError, ExpiredSignatureError
+import re
 
 def token_required(f):
     @wraps(f)
     def wrapper(*args, **kwargs):
         auth_header = request.headers.get("Authorization", "")
         parts = auth_header.split()
+
         if len(parts) != 2 or parts[0].lower() != "bearer":
             return jsonify({"error": "missing or invalid Authorization header"}), 401
+
+        token = parts[1]
+
+        try:
+            claims = jwt.decode(
+                token,
+                app.config["JWT_SECRET"],
+                algorithms=["HS256"],
+            )
+        except ExpiredSignatureError:
+            return jsonify({"error": "token has expired"}), 401
+        except InvalidTokenError:
+            return jsonify({"error": "Invalid token"}), 401
+
+        try:
+            g.current_user_id = int(claims["sub"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify({"error": "Invalid token"}), 401
+
+        user = get_db().execute(
+            "SELECT role FROM users WHERE id = ?",
+            (g.current_user_id,)
+        ).fetchone()
+
+        if user is None:
+            return jsonify({"error": "Invalid token"}), 401
+
+        g.current_role = user["role"]
+
+        if g.current_role not in ("user", "admin"):
+            return jsonify({"error": "Invalid token"}), 401
+
+        return f(*args, **kwargs)
+
+    return wrapper
+
+def optional_token(f):
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        auth_header = request.headers.get("Authorization", "")
+
+        if not auth_header:
+            g.current_user_id = None
+            g.current_role = None
+            return f(*args, **kwargs)
+
+        parts = auth_header.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            return jsonify({"error": "Invalid Authorization header"}), 401
 
         token = parts[1]
         try:
@@ -36,11 +87,20 @@ def token_required(f):
         except InvalidTokenError:
             return jsonify({"error": "Invalid token"}), 401
 
-        g.current_user_id = int(claims["sub"])
-        g.current_role = claims.get("role", "user")
+        try:
+            g.current_user_id = int(claims["sub"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify({"error": "Invalid token"}), 401
 
-        print("Authenticated user:", claims.get("sub"), claims.get("username"))
-
+        user = get_db().execute(
+            "SELECT role FROM users WHERE id = ?",
+            (g.current_user_id,)
+        ).fetchone()
+        if user is None:
+            return jsonify({"error": "Invalid token"}), 401
+        g.current_role = user["role"]
+        if g.current_role not in ("user", "admin"):
+            return jsonify({"error": "Invalid token"}), 401
         return f(*args, **kwargs)
     return wrapper
 
@@ -55,6 +115,8 @@ DATABASE = "recipes.db"
 load_dotenv()
 app = Flask(__name__)
 app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
+if not app.config["JWT_SECRET"]:
+    raise RuntimeError("JWT_SECRET is not configured")
 
 
 def get_db():
@@ -89,47 +151,65 @@ def hello():
 
 @app.get("/recipes")
 def list_recipes():
-    rows = get_db().execute("SELECT * FROM recipes ORDER BY id").fetchall()
+    rows = get_db().execute("SELECT * FROM recipes WHERE is_public = 1 ORDER BY id").fetchall()
     return jsonify([recipe_to_dict(r) for r in rows])
 
 
 @app.get("/recipes/<int:recipe_id>")
+@optional_token
 def get_recipe(recipe_id):
     row = get_db().execute(
         "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
     ).fetchone()
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
+    if (
+        row["is_public"] != 1
+        and row["owner_id"] != g.current_user_id
+        and g.current_role != "admin"
+    ):
+        return jsonify({"error": "recipe not found"}), 404
     return jsonify(recipe_to_dict(row))
+
+@app.get("/my-recipes")
+@token_required
+def my_recipes():
+    user_id = g.current_user_id
+    rows = get_db().execute(
+        "SELECT * FROM recipes WHERE owner_id = ? ORDER BY id",
+        (user_id,)
+    ).fetchall()
+    return jsonify([recipe_to_dict(row) for row in rows])
 
 
 @app.post("/recipes")
+@token_required
 def create_recipe():
-    auth_header = request.headers.get("Authorization", "")
-    parts = auth_header.split()
-
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        return jsonify({"error": "missing or invalid Authorization header"}), 401
-
-    token = parts[1]
-
-    try:
-        claims = jwt.decode(
-            token,
-            app.config["JWT_SECRET"],
-            algorithms=["HS256"],
-        )
-    except ExpiredSignatureError:
-        return jsonify({"error": "token has expired"}), 401
-    except InvalidTokenError:
-        return jsonify({"error": "invalid token"}), 401
-
-    print("Authenticated user:", claims.get("sub"), claims.get("username"))
-    user_id = claims["sub"]
+    
+    user_id = g.current_user_id
 
     data = request.get_json(silent=True)
-    if not data or not data.get("title") or not data.get("ingredients"):
-        return jsonify({"error": "title and ingredients are required"}), 400
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body must be an object"}), 400
+
+    allowed_fields = {"title", "ingredients", "instructions", "is_public"}
+    if not set(data).issubset(allowed_fields):
+        return jsonify({"error": "unexpected fields in request"}), 400
+
+    if not isinstance(data.get("title"), str) or not data["title"].strip():
+        return jsonify({"error": "title must be a non-empty string"}), 400
+   
+
+    if not isinstance(data.get("ingredients"), str) or not data["ingredients"].strip():
+        return jsonify({"error": "ingredients must be a non-empty string"}), 400
+
+    if "instructions" in data and not isinstance(data["instructions"], str):
+        return jsonify({"error": "instructions must be a string"}), 400
+
+    if "is_public" in data and not isinstance(data["is_public"], bool):
+        return jsonify({"error": "is_public must be a boolean"}), 400
+
+   
 
     db = get_db()
     try:
@@ -176,14 +256,31 @@ def update_recipe(recipe_id):
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
+    if not isinstance(data, dict):
+        return jsonify({"error": "a JSON object is required"}), 400
+    
     fields, values = [], []
+
     for column in ("title", "ingredients", "instructions"):
         if column in data:
+            if column == "title":
+                if not isinstance(data[column], str) or not data[column].strip():
+                    return jsonify({"error": "title must be a non-empty string"}), 400
+            elif column == "ingredients":
+                if not isinstance(data[column], str) or not data[column].strip():
+                    return jsonify({"error": "ingredients must be a non-empty string"}), 400
+            elif column == "instructions":
+                if not isinstance(data[column], str):
+                    return jsonify({"error": "instructions must be a string"}), 400
             fields.append(f"{column} = ?")
             values.append(data[column])
+
     if "is_public" in data:
+        if not isinstance(data["is_public"], bool):
+            return jsonify({"error": "is_public must be a boolean"}), 400
         fields.append("is_public = ?")
         values.append(1 if data["is_public"] else 0)
+
     if not fields:
         return jsonify({"error": "nothing to update"}), 400
     values.append(recipe_id)
@@ -195,8 +292,6 @@ def update_recipe(recipe_id):
         db.commit()
     except sqlite3.IntegrityError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
-    if cur.rowcount == 0:
-        return jsonify({"error": "recipe not found"}), 404
     row = db.execute(
         "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
     ).fetchone()
@@ -231,13 +326,40 @@ def delete_recipe(recipe_id):
 @app.post("/register")
 def register():
     data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body must be an object"}), 400
 
-    username = (data or {}).get("username")
-    email = (data or {}).get("email")
-    password = (data or {}).get("password")
+    allowed_fields = {"username", "email", "password"}
+    if not set(data).issubset(allowed_fields):
+        return jsonify({"error": "unexpected fields in request"}), 400
 
-    if not username or not email or not password:
-        return jsonify({"error": "username, email, and password are required"}), 400
+
+
+    username = data.get("username")
+    email = data.get("email")
+    password = data.get("password")
+
+    if not isinstance(username, str) or not username.strip():
+        return jsonify({"error": "username must be a non-empty string"}), 400 
+
+    if len(username.strip()) > 30:
+        return jsonify({"error": "username cannot exceed 30 characters"}), 400
+
+    username = username.strip()
+
+    if not isinstance(email, str) or not email.strip():
+        return jsonify({"error": "email must be a non-empty string"}), 400
+
+    email = email.strip()
+
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        return jsonify({"error": "invalid email format"}), 400
+
+    if not isinstance(password, str) or not password.strip():
+        return jsonify({"error": "password must be a non-empty string"}), 400
+
+    if len(password) < 12:
+        return jsonify({"error": "password must be at least 12 characters long"}), 400
 
     password_hash = hash_password(password)
 
@@ -258,8 +380,10 @@ def register():
 @app.post("/login")
 def login():
     data = request.get_json(silent=True)
-    username = (data or {}).get("username")
-    password = (data or {}).get("password")
+    if not isinstance(data, dict):
+        return jsonify({"error": "Request body must be a JSON object"}), 400
+    username = data.get("username")
+    password = data.get("password")
 
     if not username or not password:
         return jsonify({"error": "username and password are required"}), 400
@@ -294,34 +418,6 @@ def login():
         }
     ), 200
 
-def create_test_user():
-    db = get_db()
-    username = "testlogin"
-    email = "testlogin@example.com"
-    password = "StrongPass1!"
-    password_hash = hash_password(password)
-
-    # check if user already exists
-    existing = db.execute(
-        "SELECT id FROM users WHERE email = ?",
-        (email,),
-    ).fetchone()
-
-    if existing:
-        print("Test user already exists with email:", email)
-        return
-
-    db.execute(
-        "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
-        (username, email, password_hash),
-    )
-    db.commit()
-    print("Created user:", username, "with password:", password)
-
-
-
 if __name__ == "__main__":
-    with app.app_context():
-        create_test_user()
-    app.run(debug=True)
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1")
 
