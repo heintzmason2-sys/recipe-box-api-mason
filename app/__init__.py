@@ -6,7 +6,7 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 """
 
 import sqlite3
-
+from app.config import BaseConfig, DevelopmentConfig, TestingConfig, ProductionConfig
 from flask import Blueprint, Flask, g, jsonify, request, current_app
 from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -111,12 +111,11 @@ def hash_password(plain_password: str) -> str:
 def verify_password(stored_hash: str, candidate_password: str) -> bool:
     return check_password_hash(stored_hash, candidate_password)
 
-DATABASE = "recipes.db"
 
 load_dotenv()
-def create_app(debug=False):
+def create_app(config_class=DevelopmentConfig):
     app = Flask(__name__)
-    app.debug = debug
+    app.config.from_object(config_class)
     app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
     if not app.config["JWT_SECRET"]:
         raise RuntimeError("JWT_SECRET is not configured")
@@ -130,7 +129,7 @@ def create_app(debug=False):
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
+        g.db = sqlite3.connect(current_app.config["DATABASE"])
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
