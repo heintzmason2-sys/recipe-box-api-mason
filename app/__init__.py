@@ -7,7 +7,7 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 
 import sqlite3
 
-from flask import Flask, g, jsonify, request
+from flask import Blueprint, Flask, g, jsonify, request, current_app
 from functools import wraps
 from werkzeug.security import generate_password_hash, check_password_hash
 import os
@@ -16,6 +16,7 @@ import jwt
 from datetime import datetime, timedelta, timezone
 from jwt import InvalidTokenError, ExpiredSignatureError
 import re
+bp = Blueprint("api", __name__)
 
 def token_required(f):
     @wraps(f)
@@ -31,7 +32,7 @@ def token_required(f):
         try:
             claims = jwt.decode(
                 token,
-                app.config["JWT_SECRET"],
+                current_app.config["JWT_SECRET"],
                 algorithms=["HS256"],
             )
         except ExpiredSignatureError:
@@ -79,7 +80,7 @@ def optional_token(f):
         try:
             claims = jwt.decode(
                 token,
-                app.config["JWT_SECRET"],
+                current_app.config["JWT_SECRET"],
                 algorithms=["HS256"],
             )
         except ExpiredSignatureError:
@@ -113,10 +114,18 @@ def verify_password(stored_hash: str, candidate_password: str) -> bool:
 DATABASE = "recipes.db"
 
 load_dotenv()
-app = Flask(__name__)
-app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
-if not app.config["JWT_SECRET"]:
-    raise RuntimeError("JWT_SECRET is not configured")
+def create_app(debug=False):
+    app = Flask(__name__)
+    app.debug = debug
+    app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
+    if not app.config["JWT_SECRET"]:
+        raise RuntimeError("JWT_SECRET is not configured")
+    app.teardown_appcontext(close_db)
+    app.register_blueprint(bp)
+    return app
+
+
+
 
 
 def get_db():
@@ -127,7 +136,6 @@ def get_db():
     return g.db
 
 
-@app.teardown_appcontext
 def close_db(exception):
     db = g.pop("db", None)
     if db is not None:
@@ -144,18 +152,18 @@ def recipe_to_dict(row):
     }
 
 
-@app.get("/")
+@bp.get("/")
 def hello():
     return jsonify({"message": "Recipe Box API", "recipes": "/recipes"})
 
 
-@app.get("/recipes")
+@bp.get("/recipes")
 def list_recipes():
     rows = get_db().execute("SELECT * FROM recipes WHERE is_public = 1 ORDER BY id").fetchall()
     return jsonify([recipe_to_dict(r) for r in rows])
 
 
-@app.get("/recipes/<int:recipe_id>")
+@bp.get("/recipes/<int:recipe_id>")
 @optional_token
 def get_recipe(recipe_id):
     row = get_db().execute(
@@ -171,7 +179,7 @@ def get_recipe(recipe_id):
         return jsonify({"error": "recipe not found"}), 404
     return jsonify(recipe_to_dict(row))
 
-@app.get("/my-recipes")
+@bp.get("/my-recipes")
 @token_required
 def my_recipes():
     user_id = g.current_user_id
@@ -182,7 +190,7 @@ def my_recipes():
     return jsonify([recipe_to_dict(row) for row in rows])
 
 
-@app.post("/recipes")
+@bp.post("/recipes")
 @token_required
 def create_recipe():
     
@@ -234,7 +242,7 @@ def create_recipe():
     return jsonify(recipe_to_dict(row)), 201
 
 
-@app.patch("/recipes/<int:recipe_id>")
+@bp.patch("/recipes/<int:recipe_id>")
 @token_required
 def update_recipe(recipe_id):
     # ✅ use identity from the decorator
@@ -298,7 +306,7 @@ def update_recipe(recipe_id):
     return jsonify(recipe_to_dict(row))
 
 
-@app.delete("/recipes/<int:recipe_id>")
+@bp.delete("/recipes/<int:recipe_id>")
 @token_required
 def delete_recipe(recipe_id):
     # ✅ use identity from the decorator
@@ -323,7 +331,7 @@ def delete_recipe(recipe_id):
         return jsonify({"error": "recipe not found"}), 404
     return "", 204
 
-@app.post("/register")
+@bp.post("/register")
 def register():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -377,7 +385,7 @@ def register():
         {"id": cur.lastrowid, "username": username, "email": email}
     ), 201
 
-@app.post("/login")
+@bp.post("/login")
 def login():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -407,7 +415,7 @@ def login():
 
     token = jwt.encode(
         payload,
-        app.config["JWT_SECRET"],
+        current_app.config["JWT_SECRET"],
         algorithm="HS256",
     )
     return jsonify(
