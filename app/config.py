@@ -11,6 +11,7 @@ class DevelopmentConfig(BaseConfig):
 
 class TestingConfig(BaseConfig):
     TESTING = True
+    DATABASE = "recipes_test.db"
 
 class ProductionConfig(BaseConfig):
     pass
