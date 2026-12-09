@@ -1,4 +1,4 @@
-
+from app.models import get_recipes_by_owner
 
 def can_view_recipe(recipe, user):
     if recipe["is_public"] == 1:
@@ -32,3 +32,6 @@ def validate_recipe_payload(data):
         return {"error": "is_public must be a boolean"}
 
     return None
+
+def list_recipes_for_user(user_id: int):
+    return get_recipes_by_owner(user_id)

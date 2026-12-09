@@ -38,14 +38,12 @@ def get_recipe(recipe_id):
 @recipes_bp.get("/my-recipes")
 @token_required
 def my_recipes():
-    from app.db import get_db
+    from app.services.recipe_service import list_recipes_for_user
     from app import recipe_to_dict
     user_id = g.current_user_id
-    rows = get_db().execute(
-        "SELECT * FROM recipes WHERE owner_id = ? ORDER BY id",
-        (user_id,)
-    ).fetchall()
-    return jsonify([recipe_to_dict(row) for row in rows])
+    rows = list_recipes_for_user(user_id)
+    return jsonify([recipe_to_dict(row) for row in rows]), 200
+   
 
 
 @recipes_bp.post("/recipes")

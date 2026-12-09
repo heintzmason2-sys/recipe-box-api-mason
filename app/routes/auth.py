@@ -4,7 +4,8 @@ import sqlite3
 from datetime import datetime, timezone, timedelta
 import jwt
 from werkzeug.security import generate_password_hash, check_password_hash
-
+from app.services.auth_services import register_user
+from app.services.auth_services import authenticate_user
 
 def hash_password(password: str) -> str:
     return generate_password_hash(password)
@@ -53,41 +54,26 @@ def register():
         return jsonify({"error": "password must be at least 12 characters long"}), 400
 
     password_hash = hash_password(password)
-
-    db = get_db()
     try:
-        cur = db.execute(
-            "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
-            (username, email, password_hash),
-        )
-        db.commit()
-    except sqlite3.IntegrityError:
-        return jsonify({"error": "username or email already exists"}), 409
-
-    return jsonify(
-        {"id": cur.lastrowid, "username": username, "email": email}
-    ), 201
+        user = register_user(username, email, password)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(user), 201
 
 @auth_bp.post("/login")
 def login():
-    from app import get_db
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "Request body must be a JSON object"}), 400
+
     username = data.get("username")
     password = data.get("password")
 
-    if not username or not password:
-        return jsonify({"error": "username and password are required"}), 400
-
-    db = get_db()
-
-    user = db.execute(
-        "SELECT id, username, password_hash, role FROM users WHERE username = ?", (username,),
-    ).fetchone()
-
-    
-    if user is None or not check_password_hash(user["password_hash"], password):
+    try:
+        user = authenticate_user(username, password)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except LookupError:
         return jsonify({"error": "Invalid username or password"}), 401
 
     payload = {
@@ -102,6 +88,7 @@ def login():
         current_app.config["JWT_SECRET"],
         algorithm="HS256",
     )
+
     return jsonify(
         {
             "id": user["id"],
