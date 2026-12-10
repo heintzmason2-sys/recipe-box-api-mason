@@ -18,6 +18,7 @@ from jwt import InvalidTokenError, ExpiredSignatureError
 import re
 from app.routes.auth import auth_bp
 from .db import get_db, init_db
+from app.extensions import db
 
 bp = Blueprint("api", __name__)
 
@@ -108,6 +109,14 @@ def optional_token(f):
         return f(*args, **kwargs)
     return wrapper
 
+def recipe_to_dict(recipe):
+    return {
+        "id": recipe.id,
+        "title": recipe.title,
+        "ingredients": recipe.ingredients,
+        "instructions": recipe.instructions,
+        "is_public": recipe.is_public
+    }
 def hash_password(plain_password: str) -> str:
     return generate_password_hash(plain_password)
 
@@ -122,6 +131,10 @@ def create_app(config_class=DevelopmentConfig):
     app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
     if not app.config["JWT_SECRET"]:
         raise RuntimeError("JWT_SECRET is not configured")
+    db_path = os.path.join(app.instance_path, app.config["DATABASE"])
+    app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path}"
+    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    db.init_app(app)
     init_db(app)
     app.teardown_appcontext(close_db)
     from app.routes.recipes import recipes_bp
@@ -146,18 +159,6 @@ def close_db(exception):
     db = g.pop("db", None)
     if db is not None:
         db.close()
-
-
-def recipe_to_dict(row):
-    return {
-        "id": row["id"],
-        "title": row["title"],
-        "ingredients": row["ingredients"],
-        "instructions": row["instructions"],
-        "is_public": bool(row["is_public"]),
-    }
-
-
 
 
 

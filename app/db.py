@@ -1,9 +1,11 @@
 import sqlite3
 from flask import current_app, g
+import os
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(current_app.config["DATABASE"])
+        db_path = os.path.join(current_app.instance_path, current_app.config["DATABASE"])
+        g.db = sqlite3.connect(db_path)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db

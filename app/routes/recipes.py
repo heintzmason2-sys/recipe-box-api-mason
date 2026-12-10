@@ -12,9 +12,9 @@ def hello():
 
 @recipes_bp.get("/recipes")
 def list_recipes():
-    from app.models import list_public_recipes
+    from app.services.recipe_service import list_public_recipes_orm
     from app import recipe_to_dict
-    rows = list_public_recipes()
+    rows = list_public_recipes_orm()
     return jsonify([recipe_to_dict(r) for r in rows])
 
 
@@ -22,9 +22,9 @@ def list_recipes():
 @optional_token
 def get_recipe(recipe_id):
     from app.services.recipe_service import can_view_recipe
-    from app.models import get_recipe_by_id
+    from app.services.recipe_service import list_recipe_by_id_orm
     from app import recipe_to_dict
-    row = get_recipe_by_id(recipe_id)
+    row = list_recipe_by_id_orm(recipe_id)
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
     user = None

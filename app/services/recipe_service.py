@@ -1,11 +1,11 @@
-from app.models import get_recipes_by_owner
+from app.models import get_recipes_by_owner, Recipe
 
 def can_view_recipe(recipe, user):
-    if recipe["is_public"] == 1:
+    if recipe.is_public:
         return True
     if user is None:
         return False
-    if recipe["owner_id"] == user["id"]:
+    if recipe.user_id == user["id"]:
         return True
     if user["role"] == "admin":
         return True
@@ -35,3 +35,14 @@ def validate_recipe_payload(data):
 
 def list_recipes_for_user(user_id: int):
     return get_recipes_by_owner(user_id)
+
+def list_public_recipes_orm():
+    return (
+        Recipe.query
+        .filter(Recipe.is_public == True)
+        .order_by(Recipe.id.asc())
+        .all()
+    )
+
+def list_recipe_by_id_orm(recipe_id: int):
+    return Recipe.query.get(recipe_id)

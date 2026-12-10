@@ -2,3 +2,4 @@ Flask
 PyJWT
 python-dotenv
 pytest
+Flask-SQLAlchemy
