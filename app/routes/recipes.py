@@ -1,6 +1,7 @@
 from flask import Blueprint, jsonify, request, g
-import sqlite3
-from app import token_required, optional_token
+from sqlalchemy.exc import IntegrityError
+from app import token_required, optional_token, db, recipe_to_dict
+from app.models import Recipe
 
 recipes_bp = Blueprint("recipes", __name__)
 
@@ -49,8 +50,6 @@ def my_recipes():
 @recipes_bp.post("/recipes")
 @token_required
 def create_recipe():
-    from app.models import insert_recipe
-    from app import recipe_to_dict
     from app.services.recipe_service import validate_recipe_payload
     
     user_id = g.current_user_id
@@ -61,37 +60,33 @@ def create_recipe():
         return jsonify(error), 400
 
     try:
-        row = insert_recipe(
-            data["title"],
-            data["ingredients"],
-            data.get("instructions", ""),
-            1 if data.get("is_public", True) else 0,
-            user_id,
+        new_recipe = Recipe (
+            title=data["title"],
+            ingredients=data["ingredients"],
+            instructions=data.get("instructions", ""),
+            is_public=1 if data.get("is_public", True) else 0,
+            owner_id=user_id,
         )
-    except sqlite3.IntegrityError:
+        db.session.add(new_recipe)
+        db.session.commit()
+    except IntegrityError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
-    return jsonify(recipe_to_dict(row)), 201
+    return jsonify(recipe_to_dict(new_recipe)), 201
 
 
 @recipes_bp.patch("/recipes/<int:recipe_id>")
 @token_required
 def update_recipe(recipe_id):
-    from app.db import get_db
     from app import recipe_to_dict
     # ✅ use identity from the decorator
     user_id = g.current_user_id
     role = g.current_role
 
-    db = get_db()
-
-    recipe = db.execute(
-        "SELECT * FROM recipes WHERE id =?", (recipe_id,)
-    ).fetchone()
+    recipe = Recipe.query.get(recipe_id)
 
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
-    
-    if recipe["owner_id"] != user_id and role != "admin":
+    if recipe.user_id != user_id and role != "admin":
         return jsonify({"error": "forbidden"}), 403
 
     data = request.get_json(silent=True)
@@ -100,7 +95,7 @@ def update_recipe(recipe_id):
     if not isinstance(data, dict):
         return jsonify({"error": "a JSON object is required"}), 400
     
-    fields, values = [], []
+    has_updates = False
 
     for column in ("title", "ingredients", "instructions"):
         if column in data:
@@ -113,54 +108,48 @@ def update_recipe(recipe_id):
             elif column == "instructions":
                 if not isinstance(data[column], str):
                     return jsonify({"error": "instructions must be a string"}), 400
-            fields.append(f"{column} = ?")
-            values.append(data[column])
+            has_updates = True
+           
 
     if "is_public" in data:
         if not isinstance(data["is_public"], bool):
             return jsonify({"error": "is_public must be a boolean"}), 400
-        fields.append("is_public = ?")
-        values.append(1 if data["is_public"] else 0)
-
-    if not fields:
+        has_updates = True
+    if not has_updates:
         return jsonify({"error": "nothing to update"}), 400
-    values.append(recipe_id)
 
+    if "title" in data:
+        recipe.title = data["title"]
+    if "ingredients" in data:
+        recipe.ingredients = data["ingredients"]
+    if "instructions" in data:
+        recipe.instructions = data["instructions"]
+    if "is_public" in data:
+        recipe.is_public = 1 if data["is_public"] else 0
+
+   
     try:
-        cur = db.execute(
-            f"UPDATE recipes SET {', '.join(fields)} WHERE id = ?", values
-        )
-        db.commit()
-    except sqlite3.IntegrityError:
-        return jsonify({"error": "a recipe with that title already exists"}), 409
-    row = db.execute(
-        "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
-    ).fetchone()
-    return jsonify(recipe_to_dict(row))
+       db.session.commit()
+    except IntegrityError:
+        return jsonify({"error": " a recipe with that title already exists"}), 409
+    return jsonify(recipe_to_dict(recipe))
 
 
 @recipes_bp.delete("/recipes/<int:recipe_id>")
 @token_required
 def delete_recipe(recipe_id):
-    from app.db import get_db
     # ✅ use identity from the decorator
     user_id = g.current_user_id
     role = g.current_role
 
-    db = get_db()
-
-    recipe = db.execute(
-        "SELECT * FROM recipes WHERE id = ?", (recipe_id,)
-    ).fetchone()
+    recipe = Recipe.query.get(recipe_id)
 
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if recipe["owner_id"] != user_id and role != "admin":
+    if recipe.owner_id != user_id and role != "admin":
         return jsonify({"error": "forbidden"}), 403
 
-    cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
-    db.commit()
-    if cur.rowcount == 0:
-        return jsonify({"error": "recipe not found"}), 404
+    db.session.delete(recipe)
+    db.session.commit()
     return "", 204

@@ -1,5 +1,5 @@
 from werkzeug.security import generate_password_hash, check_password_hash
-from app.models import insert_user, get_user_by_username
+
 
 
 def register_user(username: str, email: str, password: str):

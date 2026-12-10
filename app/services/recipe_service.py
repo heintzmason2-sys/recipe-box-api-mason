@@ -1,4 +1,4 @@
-from app.models import get_recipes_by_owner, Recipe
+from app.models import Recipe
 
 def can_view_recipe(recipe, user):
     if recipe.is_public:
@@ -34,7 +34,12 @@ def validate_recipe_payload(data):
     return None
 
 def list_recipes_for_user(user_id: int):
-    return get_recipes_by_owner(user_id)
+    return (
+        Recipe.query
+        .filter_by(user_id=user_id)
+        .order_by(Recipe.id)
+        .all()
+    )
 
 def list_public_recipes_orm():
     return (

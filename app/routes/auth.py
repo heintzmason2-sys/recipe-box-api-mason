@@ -1,11 +1,12 @@
 from flask import Blueprint, jsonify, request, current_app
 import re
-import sqlite3
 from datetime import datetime, timezone, timedelta
 import jwt
 from werkzeug.security import generate_password_hash, check_password_hash
-from app.services.auth_services import register_user
 from app.services.auth_services import authenticate_user
+from app.models import User
+from sqlalchemy.exc import IntegrityError
+from app.extensions import db
 
 def hash_password(password: str) -> str:
     return generate_password_hash(password)
@@ -16,7 +17,6 @@ auth_bp = Blueprint("auth", __name__)
 
 @auth_bp.post("/register")
 def register():
-    from app import get_db
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body must be an object"}), 400
@@ -55,10 +55,22 @@ def register():
 
     password_hash = hash_password(password)
     try:
-        user = register_user(username, email, password)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    return jsonify(user), 201
+        new_user = User(
+            username=username,
+            email=email,
+            password_hash=password_hash,
+        )
+        db.session.add(new_user)
+        db.session.commit()
+    except IntegrityError:
+        return jsonify({"error": "username or email already exists"}), 400
+    return jsonify(
+        {
+            "id": new_user.id,
+            "username": new_user.username,
+            "email": new_user.email,
+        }
+    ), 201
 
 @auth_bp.post("/login")
 def login():
@@ -69,17 +81,20 @@ def login():
     username = data.get("username")
     password = data.get("password")
 
-    try:
-        user = authenticate_user(username, password)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except LookupError:
+    if not isinstance(username, str) or not isinstance(password, str):
+        return jsonify({"error": "Invalid username or password"}), 401
+    user = User.query.filter_by(username=username).first()
+
+    if user is None:
+        return jsonify({"error": "Invalid username or password"}), 401
+
+    if not check_password_hash(user.password_hash, password):
         return jsonify({"error": "Invalid username or password"}), 401
 
     payload = {
-        "sub": str(user["id"]),
-        "username": user["username"],
-        "role": user["role"],
+        "sub": str(user.id),
+        "username": user.username,
+        "role": user.role,
         "exp": datetime.now(timezone.utc) + timedelta(hours=1),
     }
 
@@ -91,8 +106,8 @@ def login():
 
     return jsonify(
         {
-            "id": user["id"],
-            "username": user["username"],
+            "id": user.id,
+            "username": user.username,
             "token": token,
         }
     ), 200

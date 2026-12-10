@@ -5,7 +5,7 @@ and it trusts everyone. There is no authentication and no authorization yet.
 That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 """
 
-import sqlite3
+
 from app.config import BaseConfig, DevelopmentConfig, TestingConfig, ProductionConfig
 from flask import Blueprint, Flask, g, jsonify, request, current_app
 from functools import wraps
@@ -17,8 +17,8 @@ from datetime import datetime, timedelta, timezone
 from jwt import InvalidTokenError, ExpiredSignatureError
 import re
 from app.routes.auth import auth_bp
-from .db import get_db, init_db
 from app.extensions import db
+from app.models import User
 
 bp = Blueprint("api", __name__)
 
@@ -49,15 +49,11 @@ def token_required(f):
         except (KeyError, TypeError, ValueError):
             return jsonify({"error": "Invalid token"}), 401
 
-        user = get_db().execute(
-            "SELECT role FROM users WHERE id = ?",
-            (g.current_user_id,)
-        ).fetchone()
-
+        user = User.query.get(g.current_user_id)
         if user is None:
-            return jsonify({"error": "Invalid token"}), 401
+            return jsonify({"error": "Invalid Token"}), 401
 
-        g.current_role = user["role"]
+        g.current_role = user.role
 
         if g.current_role not in ("user", "admin"):
             return jsonify({"error": "Invalid token"}), 401
@@ -97,13 +93,11 @@ def optional_token(f):
         except (KeyError, TypeError, ValueError):
             return jsonify({"error": "Invalid token"}), 401
 
-        user = get_db().execute(
-            "SELECT role FROM users WHERE id = ?",
-            (g.current_user_id,)
-        ).fetchone()
+        user = User.query.get(g.current_user_id)
         if user is None:
             return jsonify({"error": "Invalid token"}), 401
-        g.current_role = user["role"]
+
+        g.current_role = user.role
         if g.current_role not in ("user", "admin"):
             return jsonify({"error": "Invalid token"}), 401
         return f(*args, **kwargs)
@@ -135,25 +129,11 @@ def create_app(config_class=DevelopmentConfig):
     app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path}"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     db.init_app(app)
-    init_db(app)
-    app.teardown_appcontext(close_db)
     from app.routes.recipes import recipes_bp
     app.register_blueprint(bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(recipes_bp)
     return app
-
-
-
-
-
-def get_db():
-    if "db" not in g:
-        g.db = sqlite3.connect(current_app.config["DATABASE"])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
-    return g.db
-
 
 def close_db(exception):
     db = g.pop("db", None)

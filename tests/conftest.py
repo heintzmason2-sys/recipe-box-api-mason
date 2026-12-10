@@ -1,36 +1,33 @@
-import pytest
-import tempfile
 import os
-import sqlite3
-from init_db import SCHEMA
-import app as flask_app
-from werkzeug.security import generate_password_hash
+import tempfile
+
+import pytest
+from app import create_app
+from app.config import TestingConfig
+from app.extensions import db
+
 
 @pytest.fixture
-def test_db(monkeypatch):
+def app():
+    # create a temporary sqlite file
     temp_db = tempfile.NamedTemporaryFile(delete=False)
     temp_db.close()
 
-    connection = sqlite3.connect(temp_db.name)
-    connection.executescript(SCHEMA)
-    connection.execute(
-        """
-        INSERT INTO users (username, email, password_hash)
-        VALUES (?, ?, ?)
-        """,
-        ("testuser", "test@emaple.com", generate_password_hash("testpassword123"))
-    )
-    connection.commit()
-    connection.close()
-    monkeypatch.setattr(flask_app, "DATABASE", temp_db.name)
-    yield temp_db.name
+    # build the app with testing config
+    app = create_app(TestingConfig)
+    app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{temp_db.name}"
+    app.config["TESTING"] = True
+
+    with app.app_context():
+        db.drop_all()
+        db.create_all()
+
+    yield app
 
     os.unlink(temp_db.name)
 
+
 @pytest.fixture
-def client(test_db):
-    flask_app.app.config.update(TESTING=True)
-    with flask_app.app.test_client() as client:
+def client(app):
+    with app.test_client() as client:
         yield client
-
-
