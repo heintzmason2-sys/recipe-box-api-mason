@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from jwt import InvalidTokenError, ExpiredSignatureError
 import re
 from app.routes.auth import auth_bp
-from app.extensions import db
+from app.extensions import db, migrate
 from app.models import User
 
 bp = Blueprint("api", __name__)
@@ -129,6 +129,7 @@ def create_app(config_class=DevelopmentConfig):
     app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path}"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     db.init_app(app)
+    migrate.init_app(app, db)
     from app.routes.recipes import recipes_bp
     app.register_blueprint(bp)
     app.register_blueprint(auth_bp)

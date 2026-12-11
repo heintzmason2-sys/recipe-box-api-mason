@@ -3,3 +3,4 @@ PyJWT
 python-dotenv
 pytest
 Flask-SQLAlchemy
+Flask-Migrate==4.1.0

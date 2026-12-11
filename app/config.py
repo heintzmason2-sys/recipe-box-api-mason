@@ -8,6 +8,7 @@ class BaseConfig:
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
+    DATABASE = "recipes.db"
 
 class TestingConfig(BaseConfig):
     TESTING = True
