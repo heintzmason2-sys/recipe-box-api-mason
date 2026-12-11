@@ -7,6 +7,7 @@ class User(db.Model):
     email = db.Column(db.String, nullable=False, unique=True)
     password_hash = db.Column(db.String, nullable=False)
     role = db.Column(db.String, nullable=False, server_default="user")
+    recipes = db.relationship("Recipe", back_populates="user")
 
 class Recipe(db.Model):
     __tablename__ = "recipes"
@@ -16,8 +17,12 @@ class Recipe(db.Model):
     ingredients = db.Column(db.Text, nullable=False)
     instructions = db.Column(db.Text, nullable=False, server_default="")
     is_public = db.Column(db.Integer, nullable=False, server_default="1")
-    owner_id = db.Column(db.Integer)
-
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id"),
+        nullable=False,
+    )
+    user = db.relationship("User", back_populates="recipes")
 
 
 

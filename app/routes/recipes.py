@@ -65,7 +65,7 @@ def create_recipe():
             ingredients=data["ingredients"],
             instructions=data.get("instructions", ""),
             is_public=1 if data.get("is_public", True) else 0,
-            owner_id=user_id,
+            user_id=user_id,
         )
         db.session.add(new_recipe)
         db.session.commit()
@@ -86,7 +86,7 @@ def update_recipe(recipe_id):
 
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
-    if recipe.user_id != user_id and role != "admin":
+    if recipe.user.id != user_id and role != "admin":
         return jsonify({"error": "forbidden"}), 403
 
     data = request.get_json(silent=True)
@@ -147,7 +147,7 @@ def delete_recipe(recipe_id):
     if recipe is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if recipe.owner_id != user_id and role != "admin":
+    if recipe.user_id != user_id and role != "admin":
         return jsonify({"error": "forbidden"}), 403
 
     db.session.delete(recipe)
