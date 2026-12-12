@@ -8,7 +8,10 @@ class BaseConfig:
 
 class DevelopmentConfig(BaseConfig):
     DEBUG = True
-    DATABASE = "recipes.db"
+    DATABASE = "recipes_fresh.db"
+
+    CACHE_TYPE = "SimpleCache"
+    CACHE_DEFAULT_TIMEOUT = 30
 
 class TestingConfig(BaseConfig):
     TESTING = True

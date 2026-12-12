@@ -16,6 +16,7 @@ class Recipe(db.Model):
     title = db.Column(db.String, nullable=False, unique=True)
     ingredients = db.Column(db.Text, nullable=False)
     instructions = db.Column(db.Text, nullable=False, server_default="")
+    prep_time = db.Column(db.Integer, nullable=True)
     is_public = db.Column(db.Integer, nullable=False, server_default="1")
     user_id = db.Column(
         db.Integer,

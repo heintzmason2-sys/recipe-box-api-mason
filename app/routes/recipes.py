@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify, request, g
 from sqlalchemy.exc import IntegrityError
 from app import token_required, optional_token, db, recipe_to_dict
 from app.models import Recipe
-
+from app.extensions import cache
 recipes_bp = Blueprint("recipes", __name__)
 
 
@@ -12,6 +12,7 @@ def hello():
 
 
 @recipes_bp.get("/recipes")
+@cache.cached(timeout=30)
 def list_recipes():
     from app.services.recipe_service import list_public_recipes_orm
     from app import recipe_to_dict
@@ -66,6 +67,7 @@ def create_recipe():
             instructions=data.get("instructions", ""),
             is_public=1 if data.get("is_public", True) else 0,
             user_id=user_id,
+            prep_time=data.get("prep_time")
         )
         db.session.add(new_recipe)
         db.session.commit()
