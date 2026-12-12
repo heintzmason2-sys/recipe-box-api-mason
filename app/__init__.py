@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from jwt import InvalidTokenError, ExpiredSignatureError
 import re
 from app.routes.auth import auth_bp
-from app.extensions import db, migrate, cache
+from app.extensions import db, migrate, cache, limiter
 from app.models import User
 
 bp = Blueprint("api", __name__)
@@ -131,6 +131,7 @@ def create_app(config_class=DevelopmentConfig):
     db.init_app(app)
     migrate.init_app(app, db)
     cache.init_app(app)
+    limiter.init_app(app)
     from app.routes.recipes import recipes_bp
     app.register_blueprint(bp)
     app.register_blueprint(auth_bp)

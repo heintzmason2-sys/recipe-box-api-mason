@@ -6,16 +6,17 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from app.services.auth_services import authenticate_user
 from app.models import User
 from sqlalchemy.exc import IntegrityError
-from app.extensions import db
+from app.extensions import db, limiter
 
 def hash_password(password: str) -> str:
     return generate_password_hash(password)
 
 
-auth_bp = Blueprint("auth", __name__)
+auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
 
 @auth_bp.post("/register")
+@limiter.limit("3 per minute")
 def register():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -73,6 +74,7 @@ def register():
     ), 201
 
 @auth_bp.post("/login")
+@limiter.limit("5 per minute")
 def login():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
