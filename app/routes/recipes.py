@@ -14,10 +14,14 @@ def hello():
 @recipes_bp.get("/recipes")
 @cache.cached(timeout=30)
 def list_recipes():
+    print("Hit list_recipes view function")
     from app.services.recipe_service import list_public_recipes_orm
     from app import recipe_to_dict
     rows = list_public_recipes_orm()
-    return jsonify([recipe_to_dict(r) for r in rows])
+    return jsonify({
+        "marker": "fresh-from-view",
+        "recipes": [recipe_to_dict(r) for r in rows],
+    })
 
 
 @recipes_bp.get("/recipes/<int:recipe_id>")
@@ -71,6 +75,7 @@ def create_recipe():
         )
         db.session.add(new_recipe)
         db.session.commit()
+        cache.delete_memoized(list_recipes)
     except IntegrityError:
         return jsonify({"error": "a recipe with that title already exists"}), 409
     return jsonify(recipe_to_dict(new_recipe)), 201
@@ -132,6 +137,7 @@ def update_recipe(recipe_id):
    
     try:
        db.session.commit()
+       cache.delete_memoized(list_recipes)
     except IntegrityError:
         return jsonify({"error": " a recipe with that title already exists"}), 409
     return jsonify(recipe_to_dict(recipe))
