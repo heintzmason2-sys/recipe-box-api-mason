@@ -24,6 +24,13 @@ class Recipe(db.Model):
         nullable=False,
     )
     user = db.relationship("User", back_populates="recipes")
+    tags = db.relationship("RecipeTag", back_populates="recipe", cascade="all, delete-orphan")
 
+class RecipeTag(db.Model):
+    __tablename__ = "recipe_tags"
+    id = db.Column(db.Integer, primary_key=True)
+    recipe_id = db.Column(db.Integer, db.ForeignKey("recipes.id"), nullable=False)
+    name = db.Column(db.String(50), nullable=False)
+    recipe = db.relationship("Recipe", back_populates="tags")
 
 

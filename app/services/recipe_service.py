@@ -1,4 +1,4 @@
-from app.models import Recipe
+from app.models import Recipe, RecipeTag
 from app.extensions import db
 def can_view_recipe(recipe, user):
     if recipe.is_public:
@@ -60,3 +60,43 @@ def list_public_recipes_orm():
 
 def list_recipe_by_id_orm(recipe_id: int):
     return db.session.get(Recipe, recipe_id)
+
+def validate_tags(tags):
+    if not isinstance(tags, list):
+        return {"error": "tags must be a list"}
+
+    if len(tags) > 10:
+        return {"error": "cannot have more than 10 tags"}
+
+    for raw in tags:
+        if not isinstance(raw, str):
+            return {"error": f"Invalid tag {raw!r}: must be a string"}
+
+        tag = raw.strip()
+
+        if not (2 <= len(tag) <= 20):
+            return {"error": f"Invalid tag '{raw}': must be between 2 and 20 characters"}
+
+        if not any(ch.isalpha() for ch in tag):
+            return {"error": f"Invalid tag '{raw}': must contain at least one letter"}
+    return None
+
+def update_recipe_tags(recipe_id, user_id, role, tags):
+    recipe = list_recipe_by_id_orm(recipe_id)
+    if recipe is None:
+        return None, {"error": "recipe not found"}
+
+    if not can_manage_recipe(recipe, user_id, role):
+        return None, {"error": "forbidden"}
+
+    error = validate_tags(tags)
+    if error is not None:
+        return None, error
+
+    recipe.tags.clear()
+
+    for raw in tags:
+        name = raw.strip()
+        recipe.tags.append(RecipeTag(name=name))
+    db.session.commit()
+    return recipe, None
