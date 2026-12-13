@@ -1,124 +1,261 @@
-## 1. Responsibilities in the old single-file app
+# Recipe Box API — Refactor Plan
 
-Originally, a single module handled everything:
+## 1. Original Application Responsibilities
 
-- Defined all auth routes (`/register`, `/login`)
-- Defined all recipe routes (CRUD for recipes)
-- Contained business logic inside the routes (auth rules, recipe rules)
-- Implemented middleware (`before_request` auth checks)
-- Defined auth decorators (required token, optional token)
-- Talked directly to the SQL database
-- Provided helper functions for password hashing
-- Held config like secret keys and database filenames
+The original application concentrated multiple responsibilities in a single module:
 
-Total responsibilities: 8
+1. Authentication routes (registration and login).
+2. Recipe routes (CRUD operations).
+3. Business logic and validation.
+4. Authentication middleware and decorators.
+5. Database queries and persistence.
+6. Password hashing and verification.
+7. JWT creation and verification.
+8. Application configuration and initialization.
 
-## 2. Target layout (current structure)
+The objective of this refactor is to separate these responsibilities into maintainable components without unintentionally changing application behavior.
 
-The refactor moves responsibilities into a Flask package with layers:
+## 2. Current Application Architecture
 
-- `wsgi.py`  
-  - Loads environment variables
-  - Creates the Flask app with `create_app()`
-  - Contains no routes, SQL, or config logic
+The application uses a Flask package structure and application factory.
 
-- `app/__init__.py`  
-  - Application factory `create_app`
-  - Registers blueprints
-  - Loads configuration
+### Application initialization
 
-- `app/config.py`  
-  - Configuration classes (database paths, JWT secret, debug flags)
+**app/__init__.py**
+- Application factory: `create_app()`.
+- Environment variable loading.
+- Configuration loading.
+- Extension initialization.
+- Blueprint registration.
 
-- `app/db.py`  
-  - Database connection helper `get_db`
-  - Database initialization `init_db`
+### Configuration
 
-- `app/models.py` (data layer)  
-  - Recipe queries: list public recipes, get by id, insert recipe, get recipes by owner  
-  - User queries: insert user, get user by username
+**app/config.py**
+- Base configuration.
+- Development configuration.
+- Testing configuration.
+- Production configuration.
+- Cache configuration.
 
-- `app/services/recipe_service.py` (service layer)  
-  - Recipe validation rules  
-  - Recipe-related operations that call `models`
+### Extensions
 
-- `app/services/auth_service.py` (service layer)  
-  - Registration logic (validation, password hashing, call `insert_user`)  
-  - Login logic (credential check via `get_user_by_username`)
+**app/extensions.py**
+- Flask-SQLAlchemy.
+- Flask-Migrate.
+- Flask-Caching.
+- Flask-Limiter.
 
-- `app/routes/recipes.py` (HTTP layer)  
-  - All recipe endpoints (`/recipes`, `/recipes/<id>`, `/my-recipes`, etc.)  
-  - Uses `@token_required` or similar for auth  
-  - Translates HTTP requests into service calls and JSON responses
+### Authentication
 
-- `app/routes/auth.py` (HTTP layer)  
-  - Auth endpoints (`/register`, `/login`)  
-  - Handles request JSON and response codes  
-  - Calls `auth_service` for business logic
+**app/auth/__init__.py**
+- Python package initializer.
 
-- Auth middleware / decorators  
-  - Implemented once and reused across routes (e.g. `@token_required`)
+**app/auth/decorators.py**
+- `token_required`.
+- `optional_token`.
+- JWT validation and authenticated-user context.
 
-  ## 3. Acceptance list (public contract)
+**app/routes/auth.py**
+- Authentication blueprint.
+- Registration endpoint.
+- Login endpoint.
+- Password hashing.
+- JWT creation.
 
-These endpoints and their behavior must stay the same before and after the refactor.
+### Data layer
 
-### Auth
+**app/models.py**
+- SQLAlchemy ORM models.
+- User model.
+- Recipe model.
+- Database relationships and model definitions.
 
-- `POST /login`
-  - Request body: JSON with `username` and `password`.
-  - On success:
-    - Status: `200 OK`
-    - Body: JSON like
-      ```json
-      {
-        "id": 25,
-        "username": "alice",
-        "token": "<JWT string>"
-      }
-      ```
-      (Field names must stay: `id`, `username`, `token`.)
-  - On bad credentials:
-    - Status: `401 Unauthorized`
-    - Body: JSON like
-      ```json
-      { "error": "Invalid username or password" }
-      ```
+### Service layer
+
+**app/services/recipe_service.py**
+- Recipe visibility authorization.
+- Recipe management authorization.
+- Recipe payload validation.
+- Public recipe retrieval.
+- User-specific recipe retrieval.
+- Individual recipe retrieval.
+
+### Serialization
+
+**app/serializers.py**
+- Recipe-to-dictionary serialization.
+- Consistent recipe response structure.
+
+### HTTP layer
+
+**app/routes/auth.py**
+- Registration.
+- Login.
+
+**app/routes/recipes.py**
+- Public recipe listing.
+- Individual recipe retrieval.
+- User-owned recipe listing.
+- Recipe creation.
+- Recipe updates.
+- Recipe deletion.
+- Request handling and HTTP responses.
+- Database persistence for recipe mutations.
+- Cache invalidation after successful mutations.
+
+### Testing
+
+**tests/conftest.py**
+- Flask application fixture.
+- Test client fixture.
+- Isolated temporary SQLite database.
+
+**tests/test_recipes.py**
+- Authentication tests.
+- Registration validation tests.
+- Recipe creation and retrieval tests.
+- Recipe update tests.
+- Recipe ownership and authorization tests.
+- Recipe validation tests.
+- Cache invalidation tests.
+
+## 3. Refactoring Objectives
+
+The architectural objectives are:
+
+1. Keep HTTP routes focused on request handling and responses.
+2. Keep reusable business rules in appropriate service modules.
+3. Keep authentication logic reusable and separate from individual endpoints.
+4. Keep serialization separate from route implementations.
+5. Keep configuration centralized.
+6. Initialize extensions through the application factory.
+7. Avoid unnecessary circular imports.
+8. Maintain isolated and reliable automated tests.
+9. Preserve existing API behavior.
+10. Avoid unnecessary architectural complexity.
+
+## 4. API Acceptance Contract
+
+The API's existing behavior must be preserved unless an intentional change is approved.
+
+### Authentication
+
+**POST /auth/register**
+- Accepts registration information.
+- Successful registration returns HTTP 201.
+- Duplicate registration and invalid input retain their existing error behavior.
+
+**POST /auth/login**
+- Accepts username and password.
+- Successful login returns HTTP 200.
+- Returns a JWT.
+- Invalid credentials retain their existing error behavior.
 
 ### Recipes
 
-- `GET /recipes`
-  - Request body: none.
-  - On success:
-    - Status: `200 OK`
-    - Body: JSON list of recipe objects, for example:
-      ```json
-      [
-        {
-          "id": 1,
-          "title": "Pizza",
-          "ingredients": "...",
-          "instructions": "...",
-          "is_public": true
-        }
-      ]
-      ```
-  - If this endpoint requires auth in your app:
-    - On missing or invalid token:
-      - Status: `401 Unauthorized`
-      - Body: JSON like
-        ```json
-        { "error": "Missing or invalid token" }
-        ```
+**GET /recipes**
+- Public recipe listing.
+- Returns HTTP 200.
+- JSON response contains a `recipes` array.
+- Public recipe data reflects database changes after cache invalidation.
 
-Total acceptance items: 2
+**GET /recipes/<recipe_id>**
+- Retrieves an individual recipe.
+- Supports optional authentication.
+- Enforces private recipe visibility.
 
-## 4. Refactoring rule
+**GET /my-recipes**
+- Retrieves recipes associated with the authenticated user.
+- Requires authentication.
 
-The internal structure of the application can change, but the public contract must not.
+**POST /recipes**
+- Creates a recipe.
+- Requires authentication.
+- Validates recipe input.
+- Successful creation returns HTTP 201.
+- Invalidates the public recipe cache.
 
-- The same endpoint paths and HTTP methods must keep working.
-- Request formats and required fields must stay the same.
-- Response status codes and JSON field names must stay the same.
+**PATCH /recipes/<recipe_id>**
+- Updates an authorized recipe.
+- Requires authentication.
+- Validates partial updates.
+- Enforces recipe ownership or administrator authorization.
+- Invalidates the public recipe cache after successful updates.
 
-If behavior needs to change in the future, this document must be updated and treated as a new contract, not “just a refactor.”
+**DELETE /recipes/<recipe_id>**
+- Deletes an authorized recipe.
+- Requires authentication.
+- Enforces recipe ownership or administrator authorization.
+- Returns HTTP 204 after successful deletion.
+- Invalidates the public recipe cache.
+
+Exact request schemas, response bodies, and error codes should remain consistent with the existing implementation and automated tests.
+
+## 5. Caching and Rate Limiting
+
+### Flask-Caching
+
+- Public recipe listing is cached for 30 seconds.
+- Successful recipe creation invalidates the public recipe cache.
+- Successful recipe updates invalidate the public recipe cache.
+- Successful recipe deletion invalidates the public recipe cache.
+- Automated tests verify cache invalidation after mutations.
+
+### Flask-Limiter
+
+- Registration and login retain their configured rate limits.
+- Development and testing behavior should remain predictable.
+- Production rate-limit storage should be reviewed separately before deployment.
+
+## 6. Testing Requirements
+
+The automated test suite currently contains 22 tests.
+
+Coverage includes:
+
+- Authentication success and failure.
+- Registration validation.
+- Recipe creation and retrieval.
+- Authenticated recipe operations.
+- Recipe update validation.
+- Recipe ownership enforcement.
+- Unauthorized update and deletion attempts.
+- Public recipe visibility.
+- Cache invalidation.
+- Temporary database isolation.
+
+The complete suite must run successfully using:
+
+`python -m pytest -q`
+
+A clean test run should have no failures or warnings.
+
+## 7. Refactoring Rules
+
+1. Preserve existing endpoint paths and HTTP methods.
+2. Preserve request formats and required fields.
+3. Preserve response structures, status codes, and JSON field names.
+4. Avoid changing unrelated functionality.
+5. Diagnose before editing.
+6. Make one logical change at a time.
+7. Run relevant tests after each change.
+8. Run the complete test suite before committing.
+9. Document architectural changes as the application evolves.
+10. Avoid refactoring code solely for cosmetic reasons.
+
+## 8. Completion Criteria
+
+The refactor is considered complete when:
+
+- Application responsibilities are appropriately separated.
+- Application initialization remains centralized.
+- Database access uses Flask-SQLAlchemy.
+- Authentication and authorization remain functional.
+- Recipe validation is centralized.
+- Recipe serialization is separated.
+- Cache invalidation works correctly.
+- Automated tests cover critical behavior.
+- The API contract is documented accurately.
+- The complete test suite passes without warnings.
+- Git changes have been reviewed.
+- Changes are committed and pushed to the main branch.

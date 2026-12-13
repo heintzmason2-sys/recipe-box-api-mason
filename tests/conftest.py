@@ -14,10 +14,9 @@ def app():
     temp_db.close()
 
     # build the app with testing config
-    app = create_app(TestingConfig)
-    app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{temp_db.name}"
-    app.config["TESTING"] = True
-
+    class TemporaryTestingConfig(TestingConfig):
+        DATABASE = temp_db.name
+    app = create_app(TemporaryTestingConfig)
     with app.app_context():
         db.drop_all()
         db.create_all()

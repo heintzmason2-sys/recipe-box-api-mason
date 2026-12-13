@@ -17,5 +17,8 @@ class TestingConfig(BaseConfig):
     TESTING = True
     DATABASE = "recipes_test.db"
 
+    CACHE_TYPE = "SimpleCache"
+    CACHE_DEFAULT_TIMEOUT = 30
+
 class ProductionConfig(BaseConfig):
     pass
