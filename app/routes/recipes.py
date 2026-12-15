@@ -35,6 +35,32 @@ async def async_demo():
     data = [resp.json() for resp in responses]
     return jsonify(data)
 
+@recipes_bp.route("/nutrition_label", methods=["GET"])
+async def nutrition_label():
+    base_url = current_app.config["SLOW_SERVICE_BASE_URL"]
+    ingredients = ["eggs", "milk", "peanut butter"]
+
+    async with httpx.AsyncClient(base_url=base_url) as client:
+        coros = [client.get(f"/nutrition/{name}") for name in ingredients]
+        try:
+            responses = await asyncio.wait_for(
+                asyncio.gather(*coros),
+                timeout=1.5,
+            )
+            data = []
+            for name, resp in zip(ingredients, responses):
+                data.append({
+                    "name": name,
+                    "nutrition": resp.json()
+                })
+        except Exception:
+            data = [
+                {"name": name, "nutrition": {"status": "fallback"}}
+                for name in ingredients
+            ]
+
+    return jsonify({"ingredients": data}), 200
+
 @recipes_bp.get("/recipes")
 @cache.cached(timeout=30)
 def list_recipes():
