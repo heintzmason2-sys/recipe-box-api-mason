@@ -1,5 +1,8 @@
+import asyncio
+import httpx
 from flask import Blueprint, jsonify, request, g
 from sqlalchemy.exc import IntegrityError
+from flask import current_app
 from app.auth.decorators import token_required, optional_token
 from app import db
 from app.serializers import recipe_to_dict
@@ -22,6 +25,15 @@ recipes_bp = Blueprint("recipes", __name__)
 def hello():
     return jsonify({"message": "Recipe Box API", "recipes": "/recipes"})
 
+@recipes_bp.route("/recipes/async-demo", methods=["GET"])
+async def async_demo():
+    base_url = current_app.config["SLOW_SERVICE_BASE_URL"]
+    ingredients = ["egg", "milk", "flour"]
+    async with httpx.AsyncClient(base_url=base_url) as client:
+        coros = [client.get(f"/nutrition/{name}") for name in ingredients]
+        responses = await asyncio.gather(*coros)
+    data = [resp.json() for resp in responses]
+    return jsonify(data)
 
 @recipes_bp.get("/recipes")
 @cache.cached(timeout=30)
