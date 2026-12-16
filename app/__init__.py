@@ -10,10 +10,12 @@ import os
 from dotenv import load_dotenv
 from app.routes.auth import auth_bp
 from app.extensions import db, migrate, cache, limiter
+from app.routes.gateway_routes import gateway_auth_bp
 
 load_dotenv()
 def create_app(config_class=DevelopmentConfig):
     app = Flask(__name__)
+    app.register_blueprint(gateway_auth_bp)
     app.config.from_object(config_class)
     app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
     if not app.config["JWT_SECRET"]:
