@@ -2,7 +2,7 @@ from flask import Flask
 from app.config import BaseConfig
 from app.extensions import db, migrate
 import os
-
+from app.routes.auth import auth_bp
 class UsersConfig(BaseConfig):
     DATABASE = "users.db"
 
@@ -17,5 +17,6 @@ def create_app(config_class=UsersConfig):
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     db.init_app(app)
     migrate.init_app(app, db)
+    app.register_blueprint(auth_bp)
     return app
     
