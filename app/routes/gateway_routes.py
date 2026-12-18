@@ -1,6 +1,6 @@
 import os
 import httpx
-from flask import Blueprint, request, jsonify, current_app
+from flask import Blueprint, request
 
 gateway_auth_bp = Blueprint("gateway_auth", __name__, url_prefix="/auth")
 
@@ -32,7 +32,7 @@ async def me_recipes():
     try:
         async with httpx.AsyncClient(timeout=1.0) as client:
             resp = await client.get(
-                "http://localhost:5002/recipes",
+                "http://localhost:5002/my-recipes",
                 headers=headers,
             )
         # if recipes responds but with an error code, mark that too

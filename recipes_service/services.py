@@ -1,5 +1,6 @@
-from app.models import Recipe, RecipeTag
-from app.extensions import db
+from recipes_service.models import Recipe, RecipeTag
+from recipes_service.extensions import db
+
 def can_view_recipe(recipe, user):
     if recipe.is_public:
         return True

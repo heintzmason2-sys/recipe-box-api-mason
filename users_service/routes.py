@@ -3,10 +3,10 @@ import re
 from datetime import datetime, timezone, timedelta
 import jwt
 from werkzeug.security import generate_password_hash, check_password_hash
-from app.services.auth_services import authenticate_user
-from app.models import User
 from sqlalchemy.exc import IntegrityError
-from app.extensions import db, limiter
+from users_service.models import User
+from users_service.extensions import db, limiter
+
 
 def hash_password(password: str) -> str:
     return generate_password_hash(password)

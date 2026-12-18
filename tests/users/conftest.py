@@ -2,26 +2,31 @@ import os
 import tempfile
 
 import pytest
-from app import create_app
+
 from app.config import TestingConfig
-from app.extensions import db
+from users_service import create_app
+from users_service.extensions import db
 
 
 @pytest.fixture
-def app():
-    # create a temporary sqlite file
+def app(monkeypatch):
     temp_db = tempfile.NamedTemporaryFile(delete=False)
     temp_db.close()
 
-    # build the app with testing config
-    class TemporaryTestingConfig(TestingConfig):
+    monkeypatch.setenv("JWT_SECRET", "test-secret-key-for-pytest-32-bytes")
+
+    class TemporaryUsersConfig(TestingConfig):
         DATABASE = temp_db.name
-    app = create_app(TemporaryTestingConfig)
+
+    app = create_app(TemporaryUsersConfig)
+
     with app.app_context():
-        db.drop_all()
         db.create_all()
 
     yield app
+
+    with app.app_context():
+        db.drop_all()
 
     os.unlink(temp_db.name)
 
