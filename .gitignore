@@ -5,10 +5,14 @@ venv/
 # Python caches
 __pycache__/
 *.pyc
+.pytest_cache/
 
-# Local databases - every clone builds its own
+# Local databases and instance data
 *.db
+instance/
 
-# Secrets - never commit these
+# Secrets
 .env
-recipes.db
+
+# Screenshots
+screenshots/
