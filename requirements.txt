@@ -11,6 +11,8 @@ python-dotenv==1.2.4
 # Database and migrations
 Flask-SQLAlchemy==3.1.1
 Flask-Migrate==4.1.0
+SQLAlchemy==2.1.10
+alembic==1.20.1
 
 # Caching and rate limiting
 Flask-Caching==2.5.1
