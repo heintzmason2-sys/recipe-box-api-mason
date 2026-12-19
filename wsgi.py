@@ -1,9 +1,6 @@
-from dotenv import load_dotenv
-from app import create_app
+from app import create_gateway_app
 
-load_dotenv()
-
-app = create_app()
+app = create_gateway_app()
 
 if __name__ == "__main__":
     app.run()

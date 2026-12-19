@@ -1,41 +1,37 @@
 # Recipe Box API
 
-A RESTful API built with Python, Flask, and SQLite that allows users to create, manage, and share recipes with authentication, role-based authorization, and resource ownership controls.
+A RESTful recipe management API refactored from a monolithic Flask application into a three-service architecture. The project demonstrates microservice separation, JWT authentication, service-to-service communication, database isolation, and resource-level authorization.
 
-Originally developed as part of the Maestro Software Engineering BE104 course, this project has been expanded into an independent backend development project focused on REST API design, authentication, database management, and application security.
+## Architecture
 
-## Features
+The application consists of three independent Flask services:
 
-### Authentication
-- User registration and login.
-- Secure password hashing using Werkzeug.
-- JWT-based authentication.
-- HS256 token signatures.
-- One-hour token expiration.
-- Protected API endpoints.
+| Service | Responsibility | Port |
+|---|---|---:|
+| Gateway | Request routing and inter-service communication | 5000 |
+| Users | Registration, login, and JWT issuance | 5001 |
+| Recipes | Recipe management, tags, and authorization | 5002 |
 
-### Authorization
-- Role-based access control with user and admin roles.
-- Recipe ownership enforcement.
-- Public and private recipe visibility.
-- Administrators can manage recipes belonging to other users.
-- Unauthorized access to private recipes is restricted.
+Each database-backed service owns its own SQLite database. The Gateway does not maintain persistent application data.
 
-### API Functionality
-- Create, read, update, and delete recipes.
-- Retrieve public recipes.
-- Retrieve individual recipes.
-- Retrieve personally owned recipes.
-- Input validation and appropriate HTTP status codes.
-- Duplicate account and recipe detection.
+### Authentication and Request Flow
 
-### Database and Security
-- SQLite database.
-- Foreign-key enforcement.
-- Parameterized SQL queries.
-- Environment-based configuration.
-- Automated testing with pytest.
-- Manual authentication and authorization testing using cURL.
+**Login flow:**
+1. The client sends credentials to the Gateway at `POST /auth/login`.
+2. The Gateway forwards the credentials to the Users service.
+3. Users validates the credentials and issues a signed JWT.
+4. The Gateway returns the authentication response to the client.
+
+**My-recipes flow:**
+1. The client sends `GET /auth/me/recipes` to the Gateway with a Bearer JWT.
+2. The Gateway checks for the Authorization header and adds the internal service token.
+3. The Gateway forwards both headers to the Recipes service.
+4. Recipes validates the internal service token and JWT, identifies the authenticated user, and retrieves that user's recipes.
+5. The Gateway returns the recipe data and a downstream service status.
+
+The internal service token is transmitted through the `X-Internal-Token` header. JWT authentication identifies the user, while the internal token verifies service-to-service communication.
+
+The Gateway returns HTTP 200 for downstream errors or unavailable service responses, with `recipes_status` indicating the downstream condition.
 
 ## Technology Stack
 
@@ -43,30 +39,59 @@ Originally developed as part of the Maestro Software Engineering BE104 course, t
 |---|---|
 | Python | Backend programming language |
 | Flask | REST API framework |
-| SQLite | Relational database |
+| Flask-SQLAlchemy | Database integration |
+| Flask-Migrate / Alembic | Database migrations |
+| SQLite | Relational databases |
 | PyJWT | JWT authentication |
-| Werkzeug | Password hashing and verification |
-| python-dotenv | Environment variable management |
+| Werkzeug | Password hashing |
+| python-dotenv | Environment configuration |
+| HTTPX | Inter-service HTTP communication |
+| Flask-Caching | Recipe response caching |
+| Flask-Limiter | Request rate limiting |
 | pytest | Automated testing |
-| cURL | HTTP requests and API testing |
 
 ## Project Structure
 
 ```text
 recipe-box-api/
 │
-├── app.py
-├── init_db.py
-├── password_hash_demo.py
-├── requirements.txt
-├── Security_notes.md
-├── README.md
-├── .gitignore
+├── app/
+│   ├── __init__.py
+│   ├── config.py
+│   └── routes/
+│       └── gateway_routes.py
 │
-└── tests/
-    ├── conftest.py
-    └── test_recipes.py
+├── users_service/
+│   ├── __init__.py
+│   ├── extensions.py
+│   ├── models.py
+│   ├── routes.py
+│   └── migrations/
+│
+├── recipes_service/
+│   ├── app.py
+│   ├── extensions.py
+│   ├── models.py
+│   ├── routes.py
+│   ├── serializers.py
+│   ├── services.py
+│   └── migrations/
+│
+├── tests/
+│   ├── gateway/
+│   ├── users/
+│   └── recipes/
+│
+├── migrations/          # Historical monolith migrations
+├── wsgi.py              # Gateway entry point
+├── requirements.txt
+├── .env.example
+├── REFACTOR_PLAN.md
+├── Security_notes.md
+└── README.md
 ```
+
+The root `migrations/` directory preserves the original monolithic application's migration history. The Users and Recipes services each maintain their own independent migration directories.
 
 ## Installation and Setup
 
@@ -77,15 +102,10 @@ git clone https://github.com/heintzmason2-sys/recipe-box-api-mason.git
 cd recipe-box-api-mason
 ```
 
-### 2. Create a virtual environment
+### 2. Create and activate a virtual environment
 
 ```bash
 python3 -m venv .venv
-```
-
-Activate it:
-
-```bash
 source .venv/bin/activate
 ```
 
@@ -95,361 +115,156 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## Environment Configuration
+### 4. Configure environment variables
 
-The application requires a JWT secret to sign and verify authentication tokens.
+Create a local `.env` file:
 
-Create a `.env` file in the project root:
+```bash
+cp .env.example .env
+```
+
+Configure both required secrets:
 
 ```env
-JWT_SECRET=your-generated-secret
-FLASK_DEBUG=1
+JWT_SECRET=your-long-random-secret
+INTERNAL_SERVICE_TOKEN=your-long-random-internal-token
 ```
 
-Generate a secure random secret:
+Generate secure random values using Python:
 
 ```bash
-python3 -c "import secrets; print(secrets.token_hex(32))"
+python -c "import secrets; print(secrets.token_urlsafe(48)); print(secrets.token_urlsafe(48))"
 ```
 
-Replace `your-generated-secret` with the generated value.
+Use separate generated values for each variable.
 
-`FLASK_DEBUG=1` enables Flask debug mode during local development. It should not be enabled in production.
+Never commit `.env` or expose these secrets.
 
-**Important:** Never commit your `.env` file or expose your JWT secret.
+## Database Migrations
 
-## Database Initialization
+Each database-backed service maintains its own migration history.
 
-Initialize the SQLite database:
+Initialize the Users database:
 
 ```bash
-python init_db.py
+flask --app 'users_service:create_app' db upgrade
 ```
 
-This creates `recipes.db` and seeds the initial recipe data.
-
-## Running the Application
-
-Start the Flask development server:
+Initialize the Recipes database:
 
 ```bash
-python app.py
+flask --app 'recipes_service.app:create_app' db upgrade
 ```
 
-The API will be available at:
+The Gateway does not require database initialization.
+
+## Running the Services
+
+Start each service in a separate terminal with the virtual environment activated.
+
+**Terminal 1 — Users service:**
+
+```bash
+flask --app 'users_service:create_app' run --host 127.0.0.1 --port 5001
+```
+
+**Terminal 2 — Recipes service:**
+
+```bash
+flask --app 'recipes_service.app:create_app' run --host 127.0.0.1 --port 5002
+```
+
+**Terminal 3 — Gateway:**
+
+```bash
+flask --app 'wsgi:app' run --host 127.0.0.1 --port 5000
+```
+
+The Gateway is available at:
 
 ```text
 http://127.0.0.1:5000
 ```
 
-Verify that the API is responding:
+## API Endpoint Reference
 
-```bash
-curl http://127.0.0.1:5000/
-```
+### Gateway — Port 5000
 
-Expected response:
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/auth/login` | Proxies login requests to Users |
+| GET | `/auth/me/recipes` | Proxies authenticated recipe requests to Recipes |
 
-```json
-{
-  "message": "Recipe Box API",
-  "recipes": "/recipes"
-}
-```
+### Users — Port 5001
 
-## API Documentation
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/auth/register` | Registers a new user |
+| POST | `/auth/login` | Authenticates a user and issues a JWT |
 
-### Endpoint Reference
+New accounts receive the default `user` role. Passwords must contain at least 12 characters.
 
-| Method | Endpoint | Authentication | Ownership / Access Control | Success Status |
-|---|---|---|---|---|
-| GET | `/` | No | Public | 200 |
-| POST | `/register` | No | Creates regular user | 201 |
-| POST | `/login` | No | Verifies credentials | 200 |
-| GET | `/recipes` | No | Public recipes only | 200 |
-| GET | `/recipes/<id>` | Optional | Public, owner, or admin | 200 |
-| GET | `/my-recipes` | Required | Authenticated user's recipes | 200 |
-| POST | `/recipes` | Required | Assigns ownership to current user | 201 |
-| PATCH | `/recipes/<id>` | Required | Owner or admin | 200 |
-| DELETE | `/recipes/<id>` | Required | Owner or admin | 204 |
+### Recipes — Port 5002
 
-### HTTP Status Codes
+| Method | Endpoint | Authentication |
+|---|---|---|
+| GET | `/recipes` | Public |
+| GET | `/recipes/<recipe_id>` | Optional JWT |
+| GET | `/my-recipes` | Required JWT |
+| POST | `/recipes` | Required JWT |
+| PATCH | `/recipes/<recipe_id>` | Required JWT |
+| PUT | `/recipes/<recipe_id>/tags` | Required JWT |
+| DELETE | `/recipes/<recipe_id>` | Required JWT |
 
-| Status | Description |
-|---|---|
-| 200 | Request successful |
-| 201 | Resource successfully created |
-| 204 | Resource successfully deleted |
-| 400 | Invalid request or input |
-| 401 | Missing, invalid, or expired authentication token; invalid login credentials |
-| 403 | Authenticated user does not have permission |
-| 404 | Resource not found or inaccessible |
-| 409 | Duplicate username, email, or recipe title |
+The public recipe listing returns public recipes only. Individual recipe access respects public visibility and ownership permissions.
 
-## Authentication and Authorization
+Recipe creation assigns ownership using the authenticated user's identity. Recipe owners and administrators can manage recipes according to the authorization rules.
 
-### User Registration
+## Security
 
-Register a new account:
+Security features include:
 
-```bash
-curl -X POST http://127.0.0.1:5000/register \
--H "Content-Type: application/json" \
--d '{"username":"mason","email":"mason@example.com","password":"ExamplePassword123!"}'
-```
+- Password hashing using Werkzeug.
+- HS256-signed JWT authentication.
+- One-hour JWT expiration.
+- Role-based authorization.
+- Recipe ownership enforcement.
+- Separate internal service token validation.
+- Environment-based secret configuration.
+- Registration and login rate limiting.
+- Parameterized database operations.
+- Independent service databases.
 
-Passwords must contain at least 12 characters.
+## Automated Testing
 
-New accounts receive the default `user` role. The registration endpoint does not allow users to assign themselves administrator privileges.
-
-### User Login
-
-Authenticate using your registered credentials:
-
-```bash
-curl -X POST http://127.0.0.1:5000/login \
--H "Content-Type: application/json" \
--d '{"username":"mason","password":"ExamplePassword123!"}'
-```
-
-A successful login returns a JWT.
-
-### Using the Authentication Token
-
-Protected endpoints require a JWT in the Authorization header:
-
-```text
-Authorization: Bearer YOUR_TOKEN
-```
-
-Tokens expire after one hour.
-
-### Authorization Rules
-
-- Anonymous visitors can retrieve public recipes.
-- Authenticated users can create recipes.
-- Recipe ownership is assigned using the authenticated user's identity.
-- Recipe owners can update and delete their own recipes.
-- Administrators can update and delete recipes belonging to other users.
-- Unauthorized users cannot access private recipes.
-- Authenticated users can retrieve their own public and private recipes through `/my-recipes`.
-
-Private recipes return `404 Not Found` when accessed by unauthorized users to avoid revealing their existence.
-
-Update and delete attempts against another user's existing recipe return `403 Forbidden`.
-
-## Running Automated Tests
-
-This project uses pytest for automated testing.
+The project uses pytest to test the Gateway, Users service, and Recipes service.
 
 Run the complete test suite:
 
 ```bash
-python -m pytest -v
+pytest -q
 ```
 
-The current automated test suite contains 14 tests covering application configuration, database isolation, authentication, registration, input validation, and recipe functionality.
+The current test suite contains **27 automated tests**.
 
-## cURL Security Testing
+A fresh-clone verification was completed using a new virtual environment, freshly installed dependencies, and locally configured environment variables.
 
-The following examples demonstrate how to manually test authentication, recipe visibility, and ownership enforcement.
+Result:
 
-Start the Flask server in one terminal and execute these commands in a second terminal.
-
-### 1. Register Two Test Users
-
-Register User A:
-
-```bash
-curl -X POST http://127.0.0.1:5000/register \
--H "Content-Type: application/json" \
--d '{"username":"user_a","email":"user_a@example.com","password":"SecurePassword123!"}'
+```text
+27 passed
 ```
 
-Register User B:
+## Deliberately Excluded Functionality
 
-```bash
-curl -X POST http://127.0.0.1:5000/register \
--H "Content-Type: application/json" \
--d '{"username":"user_b","email":"user_b@example.com","password":"SecurePassword456!"}'
-```
+The refactored architecture intentionally excludes several features from the original monolithic application:
 
-Expected status: `201 Created`.
+- The original root welcome endpoint (`GET /`).
+- The original asynchronous demonstration endpoint (`/recipes/async-demo`).
+- The nutrition label endpoint (`/nutrition_label`).
 
-Use unique usernames and email addresses if repeating these tests against an existing database.
+The Gateway currently proxies only login and authenticated my-recipes requests. Registration and the remaining recipe operations are handled directly by their respective services.
 
-### 2. Authenticate Both Users
+## Project Goal
 
-Log in as User A and store the JWT:
-
-```bash
-TOKEN_A=$(curl -s -X POST http://127.0.0.1:5000/login \
--H "Content-Type: application/json" \
--d '{"username":"user_a","password":"SecurePassword123!"}' \
-| python -c "import sys,json; print(json.load(sys.stdin)['token'])")
-```
-
-Log in as User B:
-
-```bash
-TOKEN_B=$(curl -s -X POST http://127.0.0.1:5000/login \
--H "Content-Type: application/json" \
--d '{"username":"user_b","password":"SecurePassword456!"}' \
-| python -c "import sys,json; print(json.load(sys.stdin)['token'])")
-```
-
-Both commands store the JWTs in shell variables.
-
-### 3. Create a Private Recipe
-
-Create a private recipe owned by User A:
-
-```bash
-curl -X POST http://127.0.0.1:5000/recipes \
--H "Content-Type: application/json" \
--H "Authorization: Bearer $TOKEN_A" \
--d '{"title":"User A Private Recipe","ingredients":"eggs, cheese, spinach","instructions":"Cook everything together.","is_public":false}'
-```
-
-Expected status: `201 Created`.
-
-### 4. Create a Public Recipe
-
-```bash
-curl -X POST http://127.0.0.1:5000/recipes \
--H "Content-Type: application/json" \
--H "Authorization: Bearer $TOKEN_A" \
--d '{"title":"User A Public Recipe","ingredients":"chicken, rice, garlic","instructions":"Cook chicken and serve with rice.","is_public":true}'
-```
-
-Expected status: `201 Created`.
-
-### 5. Test Anonymous Access
-
-Retrieve public recipes without authentication:
-
-```bash
-curl http://127.0.0.1:5000/recipes
-```
-
-Expected behavior: Only public recipes are returned.
-
-Attempt to retrieve a private recipe without authentication:
-
-```bash
-curl -i http://127.0.0.1:5000/recipes/RECIPE_ID
-```
-
-Expected status: `404 Not Found`.
-
-Replace `RECIPE_ID` with the private recipe's actual ID.
-
-### 6. Test Cross-User Access
-
-Attempt to access User A's private recipe using User B's JWT:
-
-```bash
-curl -i http://127.0.0.1:5000/recipes/RECIPE_ID \
--H "Authorization: Bearer $TOKEN_B"
-```
-
-Expected status: `404 Not Found`.
-
-Attempt to modify User A's recipe using User B's JWT:
-
-```bash
-curl -i -X PATCH http://127.0.0.1:5000/recipes/RECIPE_ID \
--H "Content-Type: application/json" \
--H "Authorization: Bearer $TOKEN_B" \
--d '{"title":"Unauthorized Update"}'
-```
-
-Expected status: `403 Forbidden`.
-
-Attempt to delete User A's recipe using User B's JWT:
-
-```bash
-curl -i -X DELETE http://127.0.0.1:5000/recipes/RECIPE_ID \
--H "Authorization: Bearer $TOKEN_B"
-```
-
-Expected status: `403 Forbidden`.
-
-### 7. Test Authentication Enforcement
-
-Attempt to create a recipe without a token:
-
-```bash
-curl -i -X POST http://127.0.0.1:5000/recipes \
--H "Content-Type: application/json" \
--d '{"title":"Unauthorized Recipe","ingredients":"eggs","is_public":true}'
-```
-
-Expected status: `401 Unauthorized`.
-
-Attempt to create a recipe with an invalid token:
-
-```bash
-curl -i -X POST http://127.0.0.1:5000/recipes \
--H "Content-Type: application/json" \
--H "Authorization: Bearer fake.invalid.token" \
--d '{"title":"Fake Token Recipe","ingredients":"eggs","is_public":true}'
-```
-
-Expected status: `401 Unauthorized`.
-
-### 8. Test Owner Access
-
-Retrieve User A's own private recipe:
-
-```bash
-curl -i http://127.0.0.1:5000/recipes/RECIPE_ID \
--H "Authorization: Bearer $TOKEN_A"
-```
-
-Expected status: `200 OK`.
-
-Retrieve User A's own recipes:
-
-```bash
-curl -i http://127.0.0.1:5000/my-recipes \
--H "Authorization: Bearer $TOKEN_A"
-```
-
-Expected behavior: Both public and private recipes belonging to User A are returned.
-
-Retrieve User B's recipes:
-
-```bash
-curl -i http://127.0.0.1:5000/my-recipes \
--H "Authorization: Bearer $TOKEN_B"
-```
-
-Expected behavior: Only User B's recipes are returned. An account without recipes receives an empty array.
-
-### Security Test Summary
-
-The manual security checks verify:
-
-- Anonymous access is restricted to public recipes.
-- Private recipes are protected from unauthorized access.
-- Authentication does not automatically grant authorization.
-- Recipe ownership is enforced during update and deletion.
-- Missing and invalid JWTs are rejected.
-- Owners retain access to their own private resources.
-- Users cannot retrieve another user's private recipes through `/my-recipes`.
-
-## Security Considerations
-
-Security measures implemented in this project include:
-
-- Password hashing using Werkzeug.
-- JWT signing and verification using HS256.
-- One-hour token expiration.
-- User identity and role verification during authentication.
-- Ownership checks for recipe modification and deletion.
-- Restricted access to private recipes.
-- Parameterized SQL queries to prevent SQL injection.
-- SQLite foreign-key enforcement.
-- Environment variables for sensitive configuration.
--
+This project demonstrates the transition from a monolithic Flask application to a service-oriented backend architecture, with an emphasis on authentication, service boundaries, independent database ownership, API security, and maintainable backend design.

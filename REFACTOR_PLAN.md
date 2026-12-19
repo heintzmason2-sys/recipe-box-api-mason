@@ -1,261 +1,260 @@
-# Recipe Box API — Refactor Plan
+# Recipe Box API — Microservices Refactor
 
-## 1. Original Application Responsibilities
+## 1. Refactoring Overview
 
-The original application concentrated multiple responsibilities in a single module:
+The original Recipe Box API was a monolithic Flask application responsible for authentication, recipe management, database persistence, and authorization.
 
-1. Authentication routes (registration and login).
-2. Recipe routes (CRUD operations).
-3. Business logic and validation.
-4. Authentication middleware and decorators.
-5. Database queries and persistence.
-6. Password hashing and verification.
-7. JWT creation and verification.
-8. Application configuration and initialization.
+The application has been refactored into three independent Flask services:
 
-The objective of this refactor is to separate these responsibilities into maintainable components without unintentionally changing application behavior.
+1. Gateway — request routing and inter-service communication.
+2. Users Service — account registration, authentication, and JWT issuance.
+3. Recipes Service — recipe management, ownership, and authorization.
 
-## 2. Current Application Architecture
+The objective was to establish clear service boundaries, independent database ownership, and secure communication while preserving the original application's essential functionality.
 
-The application uses a Flask package structure and application factory.
+## 2. Final Architecture
 
-### Application initialization
+### Gateway
 
-**app/__init__.py**
-- Application factory: `create_app()`.
-- Environment variable loading.
-- Configuration loading.
-- Extension initialization.
-- Blueprint registration.
+Location: `app/`
 
-### Configuration
+Entry point: `wsgi.py`
 
-**app/config.py**
-- Base configuration.
-- Development configuration.
-- Testing configuration.
-- Production configuration.
-- Cache configuration.
+Port: `5000`
 
-### Extensions
+Responsibilities:
+- Coordinates communication between backend services.
+- Proxies login requests to the Users service.
+- Proxies authenticated my-recipes requests to the Recipes service.
+- Adds the internal service token to downstream requests.
+- Handles downstream errors and unavailable service responses.
 
-**app/extensions.py**
-- Flask-SQLAlchemy.
-- Flask-Migrate.
-- Flask-Caching.
-- Flask-Limiter.
+Gateway endpoints:
+- `POST /auth/login`
+- `GET /auth/me/recipes`
 
-### Authentication
+The Gateway does not own a database.
 
-**app/auth/__init__.py**
-- Python package initializer.
+### Users Service
 
-**app/auth/decorators.py**
-- `token_required`.
-- `optional_token`.
-- JWT validation and authenticated-user context.
+Location: `users_service/`
 
-**app/routes/auth.py**
-- Authentication blueprint.
-- Registration endpoint.
-- Login endpoint.
-- Password hashing.
-- JWT creation.
+Port: `5001`
 
-### Data layer
+Responsibilities:
+- User registration.
+- Credential validation.
+- Secure password hashing using Werkzeug.
+- JWT creation and signing.
+- User account persistence.
 
-**app/models.py**
-- SQLAlchemy ORM models.
-- User model.
-- Recipe model.
-- Database relationships and model definitions.
+Database: `users.db`
 
-### Service layer
+Migration directory: `users_service/migrations/`
 
-**app/services/recipe_service.py**
-- Recipe visibility authorization.
-- Recipe management authorization.
-- Recipe payload validation.
-- Public recipe retrieval.
-- User-specific recipe retrieval.
-- Individual recipe retrieval.
+Endpoints:
+- `POST /auth/register`
+- `POST /auth/login`
 
-### Serialization
+JWT configuration:
+- HS256 signing algorithm.
+- One-hour expiration.
+- User identity and role included in the token.
 
-**app/serializers.py**
-- Recipe-to-dictionary serialization.
-- Consistent recipe response structure.
+### Recipes Service
 
-### HTTP layer
+Location: `recipes_service/`
 
-**app/routes/auth.py**
-- Registration.
-- Login.
+Port: `5002`
 
-**app/routes/recipes.py**
-- Public recipe listing.
-- Individual recipe retrieval.
-- User-owned recipe listing.
-- Recipe creation.
-- Recipe updates.
-- Recipe deletion.
-- Request handling and HTTP responses.
-- Database persistence for recipe mutations.
-- Cache invalidation after successful mutations.
+Responsibilities:
+- Recipe creation and retrieval.
+- Recipe updates and deletion.
+- Recipe ownership enforcement.
+- Public and private recipe visibility.
+- Recipe tag management.
+- JWT and internal service token validation.
+- Recipe response serialization.
 
-### Testing
+Database: `recipes_fresh.db`
 
-**tests/conftest.py**
-- Flask application fixture.
-- Test client fixture.
-- Isolated temporary SQLite database.
+Migration directory: `recipes_service/migrations/`
 
-**tests/test_recipes.py**
-- Authentication tests.
-- Registration validation tests.
-- Recipe creation and retrieval tests.
-- Recipe update tests.
-- Recipe ownership and authorization tests.
-- Recipe validation tests.
-- Cache invalidation tests.
+Endpoints:
+- `GET /recipes`
+- `GET /recipes/<recipe_id>`
+- `GET /my-recipes`
+- `POST /recipes`
+- `PATCH /recipes/<recipe_id>`
+- `PUT /recipes/<recipe_id>/tags`
+- `DELETE /recipes/<recipe_id>`
 
-## 3. Refactoring Objectives
+## 3. Service Communication and Authentication
 
-The architectural objectives are:
+### Login Flow
 
-1. Keep HTTP routes focused on request handling and responses.
-2. Keep reusable business rules in appropriate service modules.
-3. Keep authentication logic reusable and separate from individual endpoints.
-4. Keep serialization separate from route implementations.
-5. Keep configuration centralized.
-6. Initialize extensions through the application factory.
-7. Avoid unnecessary circular imports.
-8. Maintain isolated and reliable automated tests.
-9. Preserve existing API behavior.
-10. Avoid unnecessary architectural complexity.
+1. The client submits credentials to Gateway `POST /auth/login`.
+2. The Gateway forwards the request to Users.
+3. Users validates the credentials against its own database.
+4. Users generates a signed JWT containing the user's identity and role.
+5. The Gateway returns the authentication response to the client.
 
-## 4. API Acceptance Contract
+### My-Recipes Flow
 
-The API's existing behavior must be preserved unless an intentional change is approved.
+1. The client sends `GET /auth/me/recipes` with a Bearer JWT.
+2. The Gateway checks for the Authorization header.
+3. The Gateway adds the `X-Internal-Token` header.
+4. The Gateway forwards both headers to Recipes.
+5. Recipes validates the internal service token and JWT.
+6. Recipes identifies the authenticated user and retrieves that user's recipes.
+7. The Gateway returns the response and downstream service status.
 
-### Authentication
+### Security Boundaries
 
-**POST /auth/register**
-- Accepts registration information.
-- Successful registration returns HTTP 201.
-- Duplicate registration and invalid input retain their existing error behavior.
+- JWT authentication establishes the identity and role of the user.
+- The internal service token verifies trusted service-to-service communication.
+- Users and Recipes maintain separate databases.
+- Recipe ownership is enforced within the Recipes service.
+- No cross-service ORM relationships or database foreign keys are used.
 
-**POST /auth/login**
-- Accepts username and password.
-- Successful login returns HTTP 200.
-- Returns a JWT.
-- Invalid credentials retain their existing error behavior.
+## 4. Database Architecture and Migrations
 
-### Recipes
+The original monolithic database architecture was separated into independent service databases.
 
-**GET /recipes**
-- Public recipe listing.
-- Returns HTTP 200.
-- JSON response contains a `recipes` array.
-- Public recipe data reflects database changes after cache invalidation.
+Users owns its user records and authentication data.
 
-**GET /recipes/<recipe_id>**
-- Retrieves an individual recipe.
-- Supports optional authentication.
-- Enforces private recipe visibility.
+Recipes owns recipe records and associated tags. Recipe ownership is represented by the user ID without a cross-service foreign key.
 
-**GET /my-recipes**
-- Retrieves recipes associated with the authenticated user.
-- Requires authentication.
+Each service maintains its own Flask-Migrate/Alembic migration history.
 
-**POST /recipes**
-- Creates a recipe.
-- Requires authentication.
-- Validates recipe input.
-- Successful creation returns HTTP 201.
-- Invalidates the public recipe cache.
-
-**PATCH /recipes/<recipe_id>**
-- Updates an authorized recipe.
-- Requires authentication.
-- Validates partial updates.
-- Enforces recipe ownership or administrator authorization.
-- Invalidates the public recipe cache after successful updates.
-
-**DELETE /recipes/<recipe_id>**
-- Deletes an authorized recipe.
-- Requires authentication.
-- Enforces recipe ownership or administrator authorization.
-- Returns HTTP 204 after successful deletion.
-- Invalidates the public recipe cache.
-
-Exact request schemas, response bodies, and error codes should remain consistent with the existing implementation and automated tests.
+The original root `migrations/` directory is retained as historical monolithic migration history. It is not used by the active service application factories.
 
 ## 5. Caching and Rate Limiting
 
 ### Flask-Caching
 
-- Public recipe listing is cached for 30 seconds.
-- Successful recipe creation invalidates the public recipe cache.
+- Public recipe listing uses a 30-second cache.
+- Recipe creation invalidates the public recipe cache.
 - Successful recipe updates invalidate the public recipe cache.
-- Successful recipe deletion invalidates the public recipe cache.
-- Automated tests verify cache invalidation after mutations.
+- Recipe deletion invalidates the public recipe cache.
 
 ### Flask-Limiter
 
-- Registration and login retain their configured rate limits.
-- Development and testing behavior should remain predictable.
-- Production rate-limit storage should be reviewed separately before deployment.
+- User registration: 3 requests per minute.
+- User login: 5 requests per minute.
+- Recipe tag updates: 5 requests per minute.
 
-## 6. Testing Requirements
+## 6. API Behavior and Acceptance Criteria
 
-The automated test suite currently contains 22 tests.
+### Authentication
+
+- Registration creates regular user accounts.
+- Passwords must contain at least 12 characters.
+- Passwords are stored as secure hashes.
+- Login validates credentials and issues a JWT.
+- Invalid credentials return HTTP 401.
+
+### Recipe Access
+
+- `GET /recipes` is public and returns public recipes only.
+- `GET /recipes/<recipe_id>` supports optional JWT authentication and enforces private recipe visibility.
+- `GET /my-recipes` requires authentication and returns the authenticated user's recipes.
+- Recipe creation assigns ownership using the authenticated user's identity.
+- Recipe updates and deletion require authentication and enforce owner or administrator permissions.
+- Unauthorized access to private recipes returns HTTP 404.
+- Unauthorized modification or deletion of another user's recipe returns HTTP 403.
+
+### Gateway Behavior
+
+- Login requests are forwarded to Users.
+- My-recipes requests are forwarded to Recipes.
+- Missing Authorization headers are rejected.
+- Downstream errors and unavailable service responses are represented through `recipes_status`.
+
+## 7. Automated Testing
+
+The project contains 27 automated tests organized by service:
+
+- Gateway tests.
+- Users service authentication tests.
+- Recipes service tests.
 
 Coverage includes:
-
-- Authentication success and failure.
-- Registration validation.
+- Application configuration.
+- Authentication and JWT validation.
+- User registration and login.
 - Recipe creation and retrieval.
-- Authenticated recipe operations.
-- Recipe update validation.
-- Recipe ownership enforcement.
-- Unauthorized update and deletion attempts.
-- Public recipe visibility.
-- Cache invalidation.
-- Temporary database isolation.
+- Recipe updates and deletion.
+- Ownership and authorization.
+- Public and private recipe visibility.
+- Service communication.
+- Cache behavior.
+- Database isolation.
 
-The complete suite must run successfully using:
+Run the complete suite:
 
-`python -m pytest -q`
+```bash
+pytest -q
+```
 
-A clean test run should have no failures or warnings.
+Verified fresh-clone result:
 
-## 7. Refactoring Rules
+```text
+27 passed
+```
 
-1. Preserve existing endpoint paths and HTTP methods.
-2. Preserve request formats and required fields.
-3. Preserve response structures, status codes, and JSON field names.
-4. Avoid changing unrelated functionality.
-5. Diagnose before editing.
-6. Make one logical change at a time.
-7. Run relevant tests after each change.
-8. Run the complete test suite before committing.
-9. Document architectural changes as the application evolves.
-10. Avoid refactoring code solely for cosmetic reasons.
+The fresh-clone verification included:
+- Cloning the microservices branch.
+- Creating a new virtual environment.
+- Installing dependencies from `requirements.txt`.
+- Configuring environment variables using `.env.example`.
+- Running the complete test suite with all three services stopped.
 
-## 8. Completion Criteria
+## 8. Deliberately Excluded Functionality
 
-The refactor is considered complete when:
+The following functionality from the original monolith was intentionally excluded:
 
-- Application responsibilities are appropriately separated.
-- Application initialization remains centralized.
-- Database access uses Flask-SQLAlchemy.
-- Authentication and authorization remain functional.
-- Recipe validation is centralized.
-- Recipe serialization is separated.
-- Cache invalidation works correctly.
-- Automated tests cover critical behavior.
-- The API contract is documented accurately.
-- The complete test suite passes without warnings.
-- Git changes have been reviewed.
-- Changes are committed and pushed to the main branch.
+- Original root welcome endpoint (`GET /`).
+- Asynchronous demonstration endpoint (`/recipes/async-demo`).
+- Nutrition label endpoint (`/nutrition_label`).
+
+The Gateway currently proxies only login and authenticated my-recipes requests. Registration and other recipe operations are handled directly by their respective services.
+
+## 9. Refactoring Completion Status
+
+Completed:
+- Separated the original monolith into three Flask services.
+- Established independent database ownership.
+- Created independent service migration histories.
+- Implemented Gateway-to-service communication.
+- Established JWT-based authentication.
+- Implemented internal service token validation.
+- Preserved recipe ownership and authorization rules.
+- Implemented service-specific application factories.
+- Updated dependency management.
+- Added automated tests for the service architecture.
+- Updated repository ignore rules.
+- Verified clean-clone dependency installation.
+- Verified all 27 automated tests pass.
+
+Remaining delivery steps:
+- Finalize repository documentation.
+- Review the complete Git diff.
+- Push final documentation changes.
+- Open and review the pull request from `microservices-work` into `main`.
+- Merge after approval and successful checks.
+- Clone the updated `main` branch and verify the final test suite.
+
+## 10. Final Objective
+
+The completed architecture demonstrates a transition from a monolithic Flask application to a service-oriented backend.
+
+The project emphasizes:
+- Microservice separation.
+- Independent database ownership.
+- Authentication and authorization.
+- Secure inter-service communication.
+- API design and resource ownership.
+- Database migrations.
+- Automated testing.
+- Reproducible development environments.

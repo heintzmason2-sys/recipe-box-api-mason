@@ -1,35 +1,42 @@
-from flask import Flask, request
 import os
-import jwt
-app = Flask(__name__)
+from flask import Flask
+from dotenv import load_dotenv
 
-INTERNAL_SERVICE_TOKEN = os.environ["INTERNAL_SERVICE_TOKEN"]
-JWT_SECRET = os.environ["JWT_SECRET"]
+from app.config import DevelopmentConfig
+from recipes_service.extensions import db, migrate, cache, limiter
+from recipes_service.routes import recipes_bp
 
-def verify_user_token(raw_header: str):
-    if not raw_header.startswith("Bearer "):
-        raise ValueError("bad format")
-    token = raw_header.removeprefix("Bearer ").strip()
-    if not token:
-        raise ValueError("empty token")
-    payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-    return payload
 
-@app.get("/health")
-def health():
-    return {"status": "recipes ok"}
+def create_app(config_class=DevelopmentConfig):
+    load_dotenv()
 
-@app.get("/recipes")
-def list_recipes():
-    auth_header = request.headers.get("Authorization")
-    internal_token = request.headers.get("X-Internal-Token")
-    if not auth_header or not internal_token:
-        return {"error": "missing credentials"}, 401
+    app = Flask(__name__)
+    app.config.from_object(config_class)
 
-    if internal_token != INTERNAL_SERVICE_TOKEN:
-        return {"error": "invalid internal token"}, 401
-    try:
-        user_payload = verify_user_token(auth_header)
-    except Exception:
-        return {"error": "invalid user token"}, 401
-    return [{"id": 1, "title": "test recipe"}]
+    app.config["JWT_SECRET"] = os.getenv("JWT_SECRET")
+    app.config["INTERNAL_SERVICE_TOKEN"] = os.getenv(
+        "INTERNAL_SERVICE_TOKEN"
+    )
+
+    if not app.config["JWT_SECRET"]:
+        raise RuntimeError("JWT_SECRET is not configured")
+
+    if not app.config["INTERNAL_SERVICE_TOKEN"]:
+        raise RuntimeError("INTERNAL_SERVICE_TOKEN is not configured")
+
+    db_path = os.path.join(app.instance_path, app.config["DATABASE"])
+    app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{db_path}"
+    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+
+    db.init_app(app)
+    migrate.init_app(
+        app,
+        db,
+        directory=os.path.join(os.path.dirname(__file__), "migrations")
+    )
+    cache.init_app(app)
+    limiter.init_app(app)
+
+    app.register_blueprint(recipes_bp)
+
+    return app
